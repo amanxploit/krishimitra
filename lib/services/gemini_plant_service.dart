@@ -18,9 +18,9 @@ class GeminiPlantService {
       final lines = envContent.split('\n');
       for (final line in lines) {
         if (line.contains('=') && !line.startsWith('#')) {
-          final parts = line.split('=', 2);
+          final parts = line.split('=');
           if (parts[0].trim() == 'GEMINI_API_KEY') {
-            _apiKey = parts[1].trim();
+            _apiKey = parts.skip(1).join('=').trim();
             break;
           }
         }
