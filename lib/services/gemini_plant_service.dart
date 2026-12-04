@@ -1,8 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:google_generative_ai/google_generative_ai.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:flutter_dotenv/flutter_dotenv.dart';
 
 /// Google Gemini AI Plant Diagnosis Service
 /// Uses Gemini models with automatic fallback for rate limits and errors
@@ -13,8 +13,18 @@ class GeminiPlantService {
 
   static Future<void> _initApiKey() async {
     if (_apiKey == null) {
-      await dotenv.load(fileName: ".env");
-      _apiKey = dotenv.env['GEMINI_API_KEY'];
+      // Load .env from Flutter assets (works on Android)
+      final envContent = await rootBundle.loadString('.env');
+      final lines = envContent.split('\n');
+      for (final line in lines) {
+        if (line.contains('=') && !line.startsWith('#')) {
+          final parts = line.split('=', 2);
+          if (parts[0].trim() == 'GEMINI_API_KEY') {
+            _apiKey = parts[1].trim();
+            break;
+          }
+        }
+      }
       if (_apiKey == null || _apiKey == 'YOUR_GEMINI_API_KEY_HERE') {
         throw Exception(
           'GEMINI_API_KEY not found in .env file. '

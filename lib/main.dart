@@ -6,7 +6,14 @@ import 'screens/splash_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await dotenv.load(fileName: ".env");
+
+  // Load .env file safely (won't crash if missing)
+  try {
+    await dotenv.load(fileName: ".env");
+  } catch (e) {
+    print('Warning: .env file not found, using default values');
+  }
+
   runApp(const KrishiMitraApp());
 }
 
