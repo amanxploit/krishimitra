@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:permission_handler/permission_handler.dart';
 import '../services/gemini_plant_service.dart';
 
 class PlantDiagnosisScreen extends StatefulWidget {
@@ -10,11 +11,21 @@ class PlantDiagnosisScreen extends StatefulWidget {
   State<PlantDiagnosisScreen> createState() => _PlantDiagnosisScreenState();
 }
 
-class _PlantDiagnosisScreenState extends State<PlantDiagnosisScreen> {
+class _PlantDiagnosisScreenState extends State<PlantDiagnosisScreen>
+    with AutomaticKeepAliveClientMixin {
   File? _imageFile;
   DiagnosisResult? _diagnosisResult;
   bool _isDiagnosing = false;
-  final ImagePicker _picker = ImagePicker();
+  late final ImagePicker _picker;
+
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  void initState() {
+    super.initState();
+    _picker = ImagePicker();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -493,11 +504,44 @@ class _PlantDiagnosisScreenState extends State<PlantDiagnosisScreen> {
 
   Future<void> _takePhoto() async {
     try {
+      // Request camera permission first
+      final cameraStatus = await Permission.camera.request();
+      
+      if (cameraStatus == PermissionStatus.denied) {
+        // Try requesting again
+        final status = await Permission.camera.request();
+        if (status == PermissionStatus.denied) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Camera permission is required to take photos'),
+              backgroundColor: Colors.red[700],
+            ),
+          );
+          return;
+        }
+      } else if (cameraStatus == PermissionStatus.permanentlyDenied) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Camera permission permanently denied. Please enable in app settings.'),
+            backgroundColor: Colors.red[700],
+          ),
+        );
+        return;
+      } else if (cameraStatus == PermissionStatus.restricted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Camera is restricted on this device'),
+            backgroundColor: Colors.red[700],
+          ),
+        );
+        return;
+      }
+
       final XFile? photo = await _picker.pickImage(
         source: ImageSource.camera,
         maxWidth: 1024,
         maxHeight: 1024,
-        imageQuality: 80,
+        imageQuality: 70,
       );
       
       if (photo != null) {
