@@ -1,7 +1,7 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
-import '../services/plant_diagnosis_service.dart';
+import '../services/gemini_plant_service.dart';
 
 class PlantDiagnosisScreen extends StatefulWidget {
   const PlantDiagnosisScreen({Key? key}) : super(key: key);
@@ -493,7 +493,7 @@ class _PlantDiagnosisScreenState extends State<PlantDiagnosisScreen> {
     setState(() => _isDiagnosing = true);
     
     try {
-      final result = await PlantDiagnosisService.diagnosePlant(_imageFile!);
+      final result = await GeminiPlantService.diagnosePlant(_imageFile!);
       setState(() {
         _diagnosisResult = result;
         _isDiagnosing = false;
@@ -520,7 +520,7 @@ class _PlantDiagnosisScreenState extends State<PlantDiagnosisScreen> {
     if (_imageFile == null || _diagnosisResult == null) return;
     
     try {
-      final id = await PlantDiagnosisService.saveDiagnosis(
+      final id = await GeminiPlantService.saveDiagnosis(
         _diagnosisResult!,
         _imageFile!,
       );
@@ -541,7 +541,7 @@ class _PlantDiagnosisScreenState extends State<PlantDiagnosisScreen> {
   }
 
   Future<void> _viewHistory() async {
-    final history = await PlantDiagnosisService.getDiagnosisHistory();
+    final history = await GeminiPlantService.getDiagnosisHistory();
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.white,

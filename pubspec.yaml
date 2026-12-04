@@ -41,6 +41,7 @@ dependencies:
   image: ^4.2.0
   image_picker: ^1.1.0
   path_provider: ^2.1.0
+  google_generative_ai: ^0.4.7
 
 dev_dependencies:
   flutter_test:
