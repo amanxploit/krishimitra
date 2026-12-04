@@ -4,30 +4,61 @@ import 'package:google_generative_ai/google_generative_ai.dart';
 import 'package:path_provider/path_provider.dart';
 
 /// Google Gemini AI Plant Diagnosis Service
-/// Uses Gemini 1.5 Flash for plant disease diagnosis from images
+/// Uses Gemini models with automatic fallback for rate limits and errors
 class GeminiPlantService {
-  // Your Gemini API Key
-  static const String _apiKey = 'AIzaSyC1xJc3SOA6jBXZ-SWyKg3gmAPdi5DR92s';
+  // ⚠️ IMPORTANT: Replace 'YOUR_GEMINI_API_KEY' with your actual API key
+  // Get free key from: https://makersuite.google.com/app/apikey
+  static const String _apiKey = 'YOUR_GEMINI_API_KEY';
 
-  static final model = GenerativeModel(
-    model: 'gemini-1.5-flash',
-    apiKey: _apiKey,
-    generationConfig: GenerationConfig(
-      temperature: 0.3,
-      topP: 0.8,
-      topK: 40,
-      maxOutputTokens: 2048,
-    ),
-  );
+  // List of Gemini models to try in order (fallback chain)
+  // If one model returns 503 or rate limit, automatically tries next
+  static final List<String> _modelNames = [
+    'gemini-1.5-flash-latest',
+    'gemini-1.5-flash',
+    'gemini-1.5-pro-latest',
+    'gemini-1.5-pro',
+    'gemini-1.0-pro',
+    'gemini-pro',
+    'gemini-flash-latest',
+    'gemini-flash-lite-latest',
+  ];
 
-  /// Diagnose plant from image using Gemini AI
+  static int _currentModelIndex = 0;
+
+  /// Get current model name
+  static String get _currentModelName => _modelNames[_currentModelIndex];
+
+  /// Create a GenerativeModel instance with current model
+  static GenerativeModel _createModel() {
+    return GenerativeModel(
+      model: _currentModelName,
+      apiKey: _apiKey,
+      generationConfig: GenerationConfig(
+        temperature: 0.3,
+        topP: 0.8,
+        topK: 40,
+        maxOutputTokens: 2048,
+      ),
+    );
+  }
+
+  /// Switch to next model in the list (cyclic)
+  static void _switchToNextModel() {
+    _currentModelIndex = (_currentModelIndex + 1) % _modelNames.length;
+  }
+
+  /// Reset to first model
+  static void _resetModelIndex() {
+    _currentModelIndex = 0;
+  }
+
+  /// Diagnose plant from image using Gemini AI with automatic model fallback
   static Future<DiagnosisResult> diagnosePlant(File imageFile) async {
-    try {
-      final imageBytes = await imageFile.readAsBytes();
+    final imageBytes = await imageFile.readAsBytes();
 
-      final content = [
-        Content.multi([
-          TextPart('''
+    final content = [
+      Content.multi([
+        TextPart('''
 You are an expert plant pathologist and agriculture expert. Analyze this plant image carefully and provide a comprehensive diagnosis.
 
 Please provide the following information in a structured format:
@@ -44,17 +75,44 @@ Please provide the following information in a structured format:
 
 Format your response clearly with bullet points. Be specific and practical for a farmer to understand and act upon.
 '''),
-          DataPart('image/jpeg', imageBytes),
-        ]),
-      ];
+        DataPart('image/jpeg', imageBytes),
+      ]),
+    ];
 
-      final response = await model.generateContent(content);
-      final text = response.text ?? 'No diagnosis available';
+    // Try each model up to 2 times
+    for (int attempt = 0; attempt < _modelNames.length * 2; attempt++) {
+      try {
+        final model = _createModel();
+        final response = await model.generateContent(content);
+        final text = response.text ?? 'No diagnosis available';
 
-      return _parseGeminiResponse(text, imageFile);
-    } catch (e) {
-      throw Exception('Gemini API error: $e');
+        return _parseGeminiResponse(text, imageFile);
+      } catch (e) {
+        final errorMsg = e.toString();
+
+        // Check if it's a 503 or rate limit error
+        if (errorMsg.contains('503') ||
+            errorMsg.contains('Too much use') ||
+            errorMsg.contains('rate limit') ||
+            errorMsg.contains('quota') ||
+            errorMsg.contains('429')) {
+          // Switch to next model
+          _switchToNextModel();
+
+          // If we've tried all models, wait a bit and retry from first
+          if (_currentModelIndex == 0) {
+            await Future.delayed(const Duration(seconds: 3));
+          }
+
+          continue;
+        } else {
+          // Non-retryable error
+          throw Exception('Gemini API error: $errorMsg');
+        }
+      }
     }
+
+    throw Exception('All Gemini models are currently unavailable. Please try again later.');
   }
 
   /// Parse Gemini response into structured DiagnosisResult
@@ -105,7 +163,7 @@ Format your response clearly with bullet points. Be specific and practical for a
       family: 'AI Analysis',
       genus: 'Gemini',
       isRealData: true,
-      source: 'Google Gemini AI',
+      source: 'Google Gemini AI ($_currentModelName)',
       detectedDisease: disease,
     );
   }
@@ -151,11 +209,15 @@ Format your response clearly with bullet points. Be specific and practical for a
       final index = text.indexOf(keyword);
       if (index != -1) {
         final after = text.substring(index + keyword.length);
-        
+
         // Find end of this section (next keyword or end of text)
-        final nextKeywords = ['SYMPTOMS:', 'CAUSES:', 'TREATMENT:', 'ORGANIC', 'PREVENTION:', 'CONFIDENCE:', 'Symptoms:', 'Causes:', 'Treatment:', 'Organic', 'Prevention:', 'Confidence:'];
+        final nextKeywords = [
+          'SYMPTOMS:', 'CAUSES:', 'TREATMENT:', 'ORGANIC', 'PREVENTION:',
+          'CONFIDENCE:', 'Symptoms:', 'Causes:', 'Treatment:', 'Organic',
+          'Prevention:', 'Confidence:'
+        ];
         int endIndex = after.length;
-        
+
         for (final nextKey in nextKeywords) {
           final nextIdx = after.indexOf(nextKey);
           if (nextIdx != -1 && nextIdx < endIndex) {
@@ -164,14 +226,14 @@ Format your response clearly with bullet points. Be specific and practical for a
         }
 
         final section = after.substring(0, endIndex);
-        
+
         // Parse bullet points or lines
         final lines = section.split('\n');
         for (final line in lines) {
           final trimmed = line.trim();
-          if (trimmed.isNotEmpty && 
+          if (trimmed.isNotEmpty &&
               trimmed != keyword &&
-              !trimmed.startsWith('-') && 
+              !trimmed.startsWith('-') &&
               trimmed.length > 3) {
             // Remove bullet markers
             final clean = trimmed.replaceAll(RegExp(r'^[-•*]\s*'), '');
@@ -180,7 +242,7 @@ Format your response clearly with bullet points. Be specific and practical for a
             }
           }
         }
-        
+
         if (items.isNotEmpty) break;
       }
     }
@@ -213,10 +275,10 @@ Format your response clearly with bullet points. Be specific and practical for a
     if (!await diagnosisDir.exists()) {
       await diagnosisDir.create(recursive: true);
     }
-    
+
     final timestamp = DateTime.now().millisecondsSinceEpoch;
     final imageCopy = await imageFile.copy('${diagnosisDir.path}/diagnosis_$timestamp.jpg');
-    
+
     final diagnosisData = {
       'id': timestamp,
       'plantName': result.plantName,
@@ -228,10 +290,10 @@ Format your response clearly with bullet points. Be specific and practical for a
       'imagePath': imageCopy.path,
       'disease': result.detectedDisease?.toJson(),
     };
-    
+
     final jsonFile = File('${diagnosisDir.path}/diagnosis_$timestamp.json');
     await jsonFile.writeAsString(json.encode(diagnosisData));
-    
+
     return diagnosisData['id'].toString();
   }
 
@@ -239,14 +301,14 @@ Format your response clearly with bullet points. Be specific and practical for a
   static Future<List<Map<String, dynamic>>> getDiagnosisHistory() async {
     final directory = await getApplicationDocumentsDirectory();
     final diagnosisDir = Directory('${directory.path}/diagnoses');
-    
+
     if (!await diagnosisDir.exists()) {
       return [];
     }
-    
+
     final files = diagnosisDir.listSync().whereType<File>().toList();
     final history = <Map<String, dynamic>>[];
-    
+
     for (final file in files) {
       try {
         final content = await file.readAsString();
@@ -255,7 +317,7 @@ Format your response clearly with bullet points. Be specific and practical for a
         print('Error reading diagnosis file: $e');
       }
     }
-    
+
     // Sort by date descending
     history.sort((a, b) => (b['date'] ?? '').compareTo(a['date'] ?? ''));
     return history;
