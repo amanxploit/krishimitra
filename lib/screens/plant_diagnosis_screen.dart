@@ -38,7 +38,7 @@ class _PlantDiagnosisScreenState extends State<PlantDiagnosisScreen> {
       ),
       body: Column(
         children: [
-          // Image Section
+          // Image Section - takes remaining space
           Expanded(
             flex: 3,
             child: _imageFile == null
@@ -46,36 +46,10 @@ class _PlantDiagnosisScreenState extends State<PlantDiagnosisScreen> {
                 : _buildImageSection(),
           ),
           
-          // Action Buttons
-          Container(
-            padding: const EdgeInsets.all(16),
-            color: Colors.white,
-            child: Row(
-              children: [
-                Expanded(
-                  child: _imageFile == null
-                      ? _buildTakePhotoButton()
-                      : _buildDiagnoseButton(),
-                ),
-                const SizedBox(width: 12),
-                if (_imageFile != null)
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: _retakePhoto,
-                      icon: const Icon(Icons.camera_alt),
-                      label: const Text('Retake'),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: Colors.green[700],
-                        side: BorderSide(color: Colors.green[700]!),
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
+          // Action Buttons - Fixed at bottom, always visible
+          _buildActionButtons(),
           
-          // Diagnosis Result
+          // Diagnosis Result - appears below buttons when available
           if (_diagnosisResult != null)
             Expanded(
               flex: 2,
@@ -124,7 +98,7 @@ class _PlantDiagnosisScreenState extends State<PlantDiagnosisScreen> {
           ),
           const SizedBox(height: 20),
           Text(
-            '📷 Tap camera button to start',
+            '📷 Tap camera button below to start',
             style: TextStyle(
               fontSize: 16,
               color: Colors.green[700],
@@ -144,7 +118,7 @@ class _PlantDiagnosisScreenState extends State<PlantDiagnosisScreen> {
           Container(
             margin: const EdgeInsets.all(16),
             width: double.infinity,
-            height: 300,
+            height: 280,
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(16),
               border: Border.all(color: Colors.green[300]!),
@@ -180,35 +154,91 @@ class _PlantDiagnosisScreenState extends State<PlantDiagnosisScreen> {
     );
   }
 
+  /// Fixed action buttons - always visible at bottom
+  Widget _buildActionButtons() {
+    return Container(
+      width: double.infinity,
+      color: Colors.white,
+      padding: const EdgeInsets.all(16),
+      child: _imageFile == null
+          ? _buildTakePhotoButton()
+          : Row(
+              children: [
+                Expanded(
+                  child: _buildDiagnoseButton(),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: _buildRetakeButton(),
+                ),
+              ],
+            ),
+    );
+  }
+
   Widget _buildTakePhotoButton() {
-    return ElevatedButton.icon(
-      onPressed: _takePhoto,
-      icon: const Icon(Icons.camera_alt),
-      label: const Text('Take Photo'),
-      style: ElevatedButton.styleFrom(
-        backgroundColor: Colors.green[700],
-        foregroundColor: Colors.white,
-        padding: const EdgeInsets.symmetric(vertical: 16),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
+    return SizedBox(
+      width: double.infinity,
+      height: 56,
+      child: ElevatedButton.icon(
+        onPressed: _takePhoto,
+        icon: const Icon(Icons.camera_alt, size: 20),
+        label: const Text(
+          'Take Photo',
+          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+        ),
+        style: ElevatedButton.styleFrom(
+          backgroundColor: Colors.green[700],
+          foregroundColor: Colors.white,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+          elevation: 4,
         ),
       ),
     );
   }
 
   Widget _buildDiagnoseButton() {
-    return ElevatedButton.icon(
-      onPressed: _isDiagnosing ? null : _diagnosePlant,
-      icon: _isDiagnosing
-          ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-          : const Icon(Icons.analytics),
-      label: Text(_isDiagnosing ? 'Diagnosing...' : 'Diagnose Plant'),
-      style: ElevatedButton.styleFrom(
-        backgroundColor: Colors.green[700],
-        foregroundColor: Colors.white,
-        padding: const EdgeInsets.symmetric(vertical: 16),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
+    return SizedBox(
+      height: 56,
+      child: ElevatedButton.icon(
+        onPressed: _isDiagnosing ? null : _diagnosePlant,
+        icon: _isDiagnosing
+            ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+            : const Icon(Icons.analytics, size: 20),
+        label: Text(
+          _isDiagnosing ? 'Diagnosing...' : 'Diagnose Plant',
+          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+        ),
+        style: ElevatedButton.styleFrom(
+          backgroundColor: Colors.green[700],
+          foregroundColor: Colors.white,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+          elevation: 4,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildRetakeButton() {
+    return SizedBox(
+      height: 56,
+      child: OutlinedButton.icon(
+        onPressed: _retakePhoto,
+        icon: const Icon(Icons.camera_alt, size: 20),
+        label: const Text(
+          'Retake',
+          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+        ),
+        style: OutlinedButton.styleFrom(
+          foregroundColor: Colors.green[700],
+          side: BorderSide(color: Colors.green[700]!, width: 2),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
         ),
       ),
     );
@@ -245,7 +275,7 @@ class _PlantDiagnosisScreenState extends State<PlantDiagnosisScreen> {
                     ),
                     const SizedBox(width: 8),
                     Text(
-                      result.isRealData ? 'Real Data' : 'Demo Mode',
+                      result.isRealData ? 'AI Analysis (Real)' : 'Demo Mode',
                       style: TextStyle(
                         color: Colors.green[100],
                         fontSize: 12,
@@ -379,21 +409,27 @@ class _PlantDiagnosisScreenState extends State<PlantDiagnosisScreen> {
             // Save Button
             SizedBox(
               width: double.infinity,
+              height: 56,
               child: ElevatedButton.icon(
                 onPressed: _saveDiagnosis,
-                icon: const Icon(Icons.save),
-                label: const Text('Save Diagnosis'),
+                icon: const Icon(Icons.save, size: 20),
+                label: const Text(
+                  'Save Diagnosis',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                ),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: Colors.green[700],
                   foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(vertical: 16),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(12),
                   ),
+                  elevation: 4,
                 ),
               ),
             ),
           ],
+          
+          const SizedBox(height: 20),
         ],
       ),
     );
