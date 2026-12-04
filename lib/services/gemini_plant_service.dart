@@ -2,13 +2,27 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:google_generative_ai/google_generative_ai.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:flutter_dotenv/flutter_dotenv.dart';
 
 /// Google Gemini AI Plant Diagnosis Service
 /// Uses Gemini models with automatic fallback for rate limits and errors
 class GeminiPlantService {
-  // ⚠️ IMPORTANT: Replace 'YOUR_GEMINI_API_KEY' with your actual API key
-  // Get free key from: https://makersuite.google.com/app/apikey
-  static const String _apiKey = 'YOUR_GEMINI_API_KEY';
+  // API Key loaded from .env file (GEMINI_API_KEY)
+  // Create .env file with: GEMINI_API_KEY=your_key_here
+  static String? _apiKey;
+
+  static Future<void> _initApiKey() async {
+    if (_apiKey == null) {
+      await dotenv.load(fileName: ".env");
+      _apiKey = dotenv.env['GEMINI_API_KEY'];
+      if (_apiKey == null || _apiKey == 'YOUR_GEMINI_API_KEY_HERE') {
+        throw Exception(
+          'GEMINI_API_KEY not found in .env file. '
+          'Please create .env file with: GEMINI_API_KEY=your_key_here',
+        );
+      }
+    }
+  }
 
   // List of Gemini models to try in order (fallback chain)
   // If one model returns 503 or rate limit, automatically tries next
@@ -32,7 +46,7 @@ class GeminiPlantService {
   static GenerativeModel _createModel() {
     return GenerativeModel(
       model: _currentModelName,
-      apiKey: _apiKey,
+      apiKey: _apiKey!,
       generationConfig: GenerationConfig(
         temperature: 0.3,
         topP: 0.8,
@@ -54,6 +68,8 @@ class GeminiPlantService {
 
   /// Diagnose plant from image using Gemini AI with automatic model fallback
   static Future<DiagnosisResult> diagnosePlant(File imageFile) async {
+    await _initApiKey();
+
     final imageBytes = await imageFile.readAsBytes();
 
     final content = [
