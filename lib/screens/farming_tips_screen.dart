@@ -3,8 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../services/farming_tips_service.dart';
 
-/// Farming Tips Screen - Agriculture companion for farmers
-/// Features: Search, Filter by Category/Difficulty/Season, Tips cards
 class FarmingTipsScreen extends StatefulWidget {
   const FarmingTipsScreen({Key? key}) : super(key: key);
 
