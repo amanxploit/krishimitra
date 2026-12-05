@@ -1330,7 +1330,7 @@ class _PlantDiagnosisScreenState extends State<PlantDiagnosisScreen>
               Expanded(
                 child: history.isEmpty
                     ? _emptyHistory()
-                    : ListView.builder(
+                    : ListView.separated(
                         controller: controller,
                         padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
                         itemCount: history.length,
