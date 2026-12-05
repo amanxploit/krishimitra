@@ -1,0 +1,7 @@
+# KrishiMitra Backend - LiveKit Token Service
+# Install with: pip install -r requirements.txt
+
+fastapi==0.104.1
+uvicorn[standard]==0.24.0
+livekit-server-sdk==1.0.0
+python-dotenv==1.0.0

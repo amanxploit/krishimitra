@@ -7,6 +7,7 @@ import '../theme/app_theme.dart';
 import 'farming_tips_screen.dart'; // provides showFarmingTipDetail
 import 'market_price_screen.dart';
 import 'plant_diagnosis_screen.dart';
+import 'video_call_screen.dart';
 
 /// App shell: Home, Diagnose, Prices and Tips as real tabs.
 class HomeScreen extends StatefulWidget {
