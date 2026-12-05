@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
@@ -64,6 +64,7 @@ class _PlantDiagnosisScreenState extends State<PlantDiagnosisScreen>
   @override
   void initState() {
     super.initState();
+    GeminiPlantService.warmUp();
     _loadLocation();
   }
 
@@ -530,6 +531,7 @@ class _PlantDiagnosisScreenState extends State<PlantDiagnosisScreen>
 
   Widget _buildResult(DiagnosisResult r) {
     final d = r.detectedDisease;
+    final healthy = d == null && r.commonName.toLowerCase().contains('healthy');
     final lowConfidence = r.confidence < 60;
 
     return Column(
@@ -559,11 +561,12 @@ class _PlantDiagnosisScreenState extends State<PlantDiagnosisScreen>
         if (d == null) ...[
           const SizedBox(height: 12),
           _notice(
-            icon: Icons.info_outline_rounded,
+            icon: healthy ? Icons.check_circle_outline_rounded : Icons.info_outline_rounded,
             color: _C.primary,
-            title: 'No specific disease found',
-            message:
-                'We could identify the plant but not a disease. Take a close-up of the damaged part, or ask an expert before treating.',
+            title: healthy ? 'Your plant looks healthy' : 'No specific disease found',
+            message: healthy
+                ? 'No disease or pest was seen in this photo. Keep checking the leaves every few days, especially after rain.'
+                : 'We could identify the plant but not a disease. Take a close-up of the damaged part, or ask an expert before treating.',
           ),
         ] else ...[
           ..._buildAdvisorySection(d.name, d.causes),
@@ -629,7 +632,7 @@ class _PlantDiagnosisScreenState extends State<PlantDiagnosisScreen>
                 ),
                 const SizedBox(width: 8),
                 Text(
-                  d != null ? 'Likely problem found' : 'Plant identified',
+                  d != null ? 'Likely problem found' : (r.commonName.toLowerCase().contains('healthy') ? 'Looks healthy' : 'Plant identified'),
                   style: TextStyle(
                       color: color, fontWeight: FontWeight.w800, fontSize: 14),
                 ),
@@ -1106,7 +1109,7 @@ class _PlantDiagnosisScreenState extends State<PlantDiagnosisScreen>
       case 'high':
         return _C.danger;
       case 'medium':
-        return _C.amber;
+        return _C.warn;
       default:
         return _C.primary;
     }
@@ -1213,8 +1216,10 @@ class _PlantDiagnosisScreenState extends State<PlantDiagnosisScreen>
     });
 
     try {
-      final result = await GeminiPlantService.diagnosePlant(_imageFile!)
-          .timeout(const Duration(seconds: 45));
+      final result = await GeminiPlantService.diagnosePlant(
+        _imageFile!,
+        locationHint: _locationHint(),
+      ).timeout(const Duration(seconds: 45));
       if (!mounted) return;
       setState(() {
         _result = result;
@@ -1234,6 +1239,8 @@ class _PlantDiagnosisScreenState extends State<PlantDiagnosisScreen>
           );
         }
       });
+    } on DiagnosisException catch (e) {
+      _snack(e.message, error: true);
     } on TimeoutException {
       _snack('This is taking too long. Check your internet and try again.',
           error: true);
@@ -1246,10 +1253,24 @@ class _PlantDiagnosisScreenState extends State<PlantDiagnosisScreen>
     }
   }
 
+  String? _locationHint() {
+    final l = _location;
+    if (l == null) return null;
+    final w = _weather;
+    final weather = w == null
+        ? ''
+        : '; ${w.temperatureC.round()}°C, humidity ${w.humidity}%, rain chance ${w.rainChance}%';
+    return '${l.fullLabel}$weather';
+  }
+
   Future<void> _saveDiagnosis() async {
     if (_imageFile == null || _result == null) return;
     try {
-      await GeminiPlantService.saveDiagnosis(_result!, _imageFile!);
+      await GeminiPlantService.saveDiagnosis(
+        _result!,
+        _imageFile!,
+        location: _location?.toJson(),
+      );
       if (!mounted) return;
       setState(() => _saved = true);
       _snack('Saved. You can find it under past diagnoses.');
@@ -1329,7 +1350,7 @@ class _PlantDiagnosisScreenState extends State<PlantDiagnosisScreen>
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: const [
-            Icon(Icons.history_rounded, size: 64, color: _C.muted),
+            Icon(Icons.history_rounded, size: 48, color: _C.muted),
             SizedBox(height: 12),
             Text('Nothing saved yet',
                 style: TextStyle(
