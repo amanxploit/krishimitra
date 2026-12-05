@@ -1273,7 +1273,7 @@ class _PlantDiagnosisScreenState extends State<PlantDiagnosisScreen>
       );
       if (!mounted) return;
       setState(() => _saved = true);
-      _snack('Saved. You can find it under past diagnoses.');
+      _snack('Diagnosis saved! Tap History icon to view past results.');
     } catch (e) {
       _snack('Could not save. Please try again.', error: true);
     }
@@ -1282,66 +1282,71 @@ class _PlantDiagnosisScreenState extends State<PlantDiagnosisScreen>
   // ───────────────────────── History ─────────────────────────
 
   Future<void> _viewHistory() async {
-    final history = await GeminiPlantService.getDiagnosisHistory();
-    if (!mounted) return;
+    try {
+      final history = await GeminiPlantService.getDiagnosisHistory();
+      if (!mounted) return;
 
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: _C.bg,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (context) => DraggableScrollableSheet(
-        expand: false,
-        initialChildSize: 0.7,
-        minChildSize: 0.4,
-        maxChildSize: 0.95,
-        builder: (context, controller) => Column(
-          children: [
-            const SizedBox(height: 10),
-            Container(
-              width: 40,
-              height: 4,
-              decoration: BoxDecoration(
-                color: _C.line,
-                borderRadius: BorderRadius.circular(2),
+      showModalBottomSheet(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: _C.bg,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        ),
+        builder: (context) => DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.7,
+          minChildSize: 0.4,
+          maxChildSize: 0.95,
+          builder: (context, controller) => Column(
+            children: [
+              const SizedBox(height: 10),
+              Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: _C.line,
+                  borderRadius: BorderRadius.circular(2),
+                ),
               ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 14, 8, 8),
-              child: Row(
-                children: [
-                  const Expanded(
-                    child: Text('Past diagnoses',
-                        style: TextStyle(
-                            fontSize: 20,
-                            fontWeight: FontWeight.w800,
-                            color: _C.ink)),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.close_rounded),
-                    onPressed: () => Navigator.pop(context),
-                  ),
-                ],
-              ),
-            ),
-            Expanded(
-              child: history.isEmpty
-                  ? _emptyHistory()
-                  : ListView.separated(
-                      controller: controller,
-                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-                      itemCount: history.length,
-                      separatorBuilder: (_, __) => const SizedBox(height: 10),
-                      itemBuilder: (_, i) => _historyTile(history[i]),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 14, 8, 8),
+                child: Row(
+                  children: [
+                    const Expanded(
+                      child: Text('Past diagnoses',
+                          style: TextStyle(
+                              fontSize: 20,
+                              fontWeight: FontWeight.w800,
+                              color: _C.ink)),
                     ),
+                    IconButton(
+                      icon: const Icon(Icons.close_rounded),
+                      onPressed: () => Navigator.pop(context),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: history.isEmpty
+                    ? _emptyHistory()
+                    : ListView.builder(
+                        controller: controller,
+                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                        itemCount: history.length,
+                        separatorBuilder: (_, __) => const SizedBox(height: 10),
+                        itemBuilder: (_, i) => _historyTile(history[i]),
+                      ),
             ),
           ],
         ),
       ),
     );
+  } catch (e) {
+    if (!mounted) return;
+    _snack('Could not load history: $e', error: true);
   }
+}
 
   Widget _emptyHistory() {
     return Center(
