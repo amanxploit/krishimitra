@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:io';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
@@ -601,8 +601,8 @@ class _PlantDiagnosisScreenState extends State<PlantDiagnosisScreen>
   Widget _buildVerdictCard(DiagnosisResult r) {
     final d = r.detectedDisease;
     final color = d != null ? _severityColor(d.severity) : _C.primary;
-    final title = d?.name ?? r.commonName;
-    final subtitle = d != null ? '${d.scientificName}  •  ${d.crop}' : r.plantName;
+    final title = _clean(d?.name ?? r.commonName);
+    final subtitle = _clean(d != null ? '${d.scientificName}  •  ${d.crop}' : r.plantName);
     final conf = r.confidence.clamp(0, 100).toDouble();
     final confLabel = conf >= 80
         ? 'High confidence'
@@ -861,9 +861,10 @@ class _PlantDiagnosisScreenState extends State<PlantDiagnosisScreen>
 
   /// Splits "Spray Tricyclazole 75% WP @ 0.6g/liter" into a name and a dose.
   Widget _treatmentStep(int n, String text, {bool highlight = false}) {
-    final at = text.indexOf('@');
-    final name = at > 0 ? text.substring(0, at).trim() : text;
-    final dose = at > 0 ? text.substring(at + 1).trim() : null;
+    final clean = _clean(text);
+    final at = clean.indexOf('@');
+    final name = at > 0 ? clean.substring(0, at).trim() : clean;
+    final dose = at > 0 ? clean.substring(at + 1).trim() : null;
 
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
@@ -958,7 +959,7 @@ class _PlantDiagnosisScreenState extends State<PlantDiagnosisScreen>
           childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
           expandedCrossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            for (final item in items)
+            for (final item in items.map(_clean).where((e) => e.isNotEmpty))
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: Row(
@@ -1088,6 +1089,18 @@ class _PlantDiagnosisScreenState extends State<PlantDiagnosisScreen>
         border: Border.all(color: _C.line),
       );
 
+  /// AI text often contains Markdown (**bold**, bullets, #). Remove it so
+  /// farmers never see stray asterisks.
+  String _clean(String? text) {
+    if (text == null) return '';
+    return text
+        .replaceAll(RegExp(r'\*{1,3}|_{2,}|`+'), '')
+        .replaceAll(RegExp(r'^\s*#{1,6}\s*', multiLine: true), '')
+        .replaceAll(RegExp(r'^\s*[-•]\s+', multiLine: true), '')
+        .replaceAll(RegExp(r'[ \t]{2,}'), ' ')
+        .trim();
+  }
+
   Color _severityColor(String severity) {
     switch (severity.toLowerCase()) {
       case 'high':
@@ -1141,9 +1154,9 @@ class _PlantDiagnosisScreenState extends State<PlantDiagnosisScreen>
 
       final XFile? photo = await _picker.pickImage(
         source: source,
-        maxWidth: 1280,
-        maxHeight: 1280,
-        imageQuality: 80,
+        maxWidth: 800,
+        maxHeight: 800,
+        imageQuality: 70,
       );
       if (photo == null || !mounted) return;
 
@@ -1200,7 +1213,8 @@ class _PlantDiagnosisScreenState extends State<PlantDiagnosisScreen>
     });
 
     try {
-      final result = await GeminiPlantService.diagnosePlant(_imageFile!);
+      final result = await GeminiPlantService.diagnosePlant(_imageFile!)
+          .timeout(const Duration(seconds: 45));
       if (!mounted) return;
       setState(() {
         _result = result;
@@ -1220,6 +1234,9 @@ class _PlantDiagnosisScreenState extends State<PlantDiagnosisScreen>
           );
         }
       });
+    } on TimeoutException {
+      _snack('This is taking too long. Check your internet and try again.',
+          error: true);
     } catch (e) {
       _snack('Could not check the plant. Check your internet and try again.',
           error: true);
@@ -1331,7 +1348,7 @@ class _PlantDiagnosisScreenState extends State<PlantDiagnosisScreen>
 
   Widget _historyTile(Map<String, dynamic> item) {
     final disease = item['disease'] as Map<String, dynamic>?;
-    final title = (disease?['name'] ?? item['commonName'] ?? 'Unknown').toString();
+    final title = _clean((disease?['name'] ?? item['commonName'] ?? 'Unknown').toString());
     final crop = disease?['crop']?.toString();
     final severity = disease?['severity']?.toString();
     final imagePath = item['imagePath']?.toString();
