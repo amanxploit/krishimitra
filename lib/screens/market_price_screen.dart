@@ -1,7 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+
+import '../services/field_context_service.dart';
 import '../services/market_price_service.dart';
-import '../widgets/market_price_card.dart';
+import '../theme/app_theme.dart';
 
 class MarketPriceScreen extends StatefulWidget {
   const MarketPriceScreen({Key? key}) : super(key: key);
@@ -14,58 +18,84 @@ class _MarketPriceScreenState extends State<MarketPriceScreen> {
   List<CropPrice> _allPrices = [];
   List<CropPrice> _filteredPrices = [];
   bool _isLoading = true;
+  bool _isRefreshing = false;
   String? _errorMessage;
-  
-  // Search and filter state
+  DateTime? _loadedAt;
+
   final TextEditingController _searchController = TextEditingController();
+  Timer? _debounce;
+
   String _selectedState = 'All';
   String _selectedCommodity = 'All';
   String _selectedMarket = 'All';
-  
-  // Filter options
+
   List<String> _states = ['All'];
   List<String> _commodities = ['All'];
   List<String> _markets = ['All'];
-  
-  // Scroll controller for pull-to-refresh
-  final ScrollController _scrollController = ScrollController();
+
+  /// The person's own state, if location is available.
+  String? _myState;
 
   @override
   void initState() {
     super.initState();
     _loadMarketPrices();
     _loadFilterOptions();
+    _findMyState();
   }
 
   @override
   void dispose() {
+    _debounce?.cancel();
     _searchController.dispose();
-    _scrollController.dispose();
     super.dispose();
   }
 
-  Future<void> _loadMarketPrices() async {
-    setState(() {
-      _isLoading = true;
-      _errorMessage = null;
-    });
+  // ───────────────────────── Data ─────────────────────────
+
+  Future<void> _loadMarketPrices({bool silent = false}) async {
+    if (!silent) {
+      setState(() {
+        _isLoading = true;
+        _errorMessage = null;
+      });
+    }
 
     try {
+      final text = _searchController.text.trim();
       final prices = await MarketPriceService.getMarketPrices(
         state: _selectedState == 'All' ? null : _selectedState,
-        searchQuery: _searchController.text.isEmpty ? null : _searchController.text,
+        searchQuery: text.isEmpty ? null : text,
       );
-      
+      if (!mounted) return;
+
       setState(() {
         _allPrices = prices;
-        _applyFilters();
         _isLoading = false;
+        _isRefreshing = false;
+        _loadedAt = DateTime.now();
+        _errorMessage = null;
       });
+      _deriveOptionsIfNeeded();
+      _applyFilters();
     } catch (e) {
+      if (!mounted) return;
       setState(() {
-        _errorMessage = 'Failed to load market prices: $e';
         _isLoading = false;
+        _isRefreshing = false;
+        // Keep old prices on screen if a refresh fails.
+        _errorMessage = _allPrices.isEmpty
+            ? 'Could not load prices. Check your internet and try again.'
+            : null;
       });
+      if (_allPrices.isNotEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Could not refresh. Showing earlier prices.'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
     }
   }
 
@@ -74,567 +104,498 @@ class _MarketPriceScreenState extends State<MarketPriceScreen> {
       final states = await MarketPriceService.getStates();
       final commodities = await MarketPriceService.getCommodities();
       final markets = await MarketPriceService.getMarkets();
-      
+      if (!mounted) return;
       setState(() {
         _states = ['All', ...states];
         _commodities = ['All', ...commodities];
         _markets = ['All', ...markets];
       });
-    } catch (e) {
-      print('Error loading filter options: $e');
+    } catch (_) {
+      // Options are rebuilt from the loaded prices instead.
     }
+  }
+
+  void _deriveOptionsIfNeeded() {
+    if (_states.length <= 1) {
+      _states = ['All', ...(_allPrices.map((p) => p.state).toSet().toList()..sort())];
+    }
+    if (_commodities.length <= 1) {
+      _commodities = ['All', ...(_allPrices.map((p) => p.commodity).toSet().toList()..sort())];
+    }
+    if (_markets.length <= 1) {
+      _markets = ['All', ...(_allPrices.map((p) => p.market).toSet().toList()..sort())];
+    }
+  }
+
+  Future<void> _findMyState() async {
+    try {
+      final loc = await LocationService.getCurrentLocation();
+      if (!mounted) return;
+      if (loc.state != null) setState(() => _myState = loc.state);
+    } catch (_) {}
+  }
+
+  /// The state name from the GPS may be spelled a bit differently from the
+  /// price data, so match it loosely.
+  String? get _myStateInData {
+    final mine = _myState?.toLowerCase();
+    if (mine == null) return null;
+    for (final s in _states) {
+      if (s != 'All' && s.toLowerCase() == mine) return s;
+    }
+    return null;
   }
 
   void _applyFilters() {
-    var filtered = _allPrices;
-    
-    // Apply search filter
-    if (_searchController.text.isNotEmpty) {
-      final query = _searchController.text.toLowerCase();
-      filtered = filtered.where((price) =>
-        price.commodity.toLowerCase().contains(query) ||
-        price.variety.toLowerCase().contains(query) ||
-        price.market.toLowerCase().contains(query) ||
-        price.district.toLowerCase().contains(query)
-      ).toList();
+    var list = _allPrices;
+
+    final q = _searchController.text.trim().toLowerCase();
+    if (q.isNotEmpty) {
+      list = list
+          .where((p) =>
+              p.commodity.toLowerCase().contains(q) ||
+              p.variety.toLowerCase().contains(q) ||
+              p.market.toLowerCase().contains(q) ||
+              p.district.toLowerCase().contains(q))
+          .toList();
     }
-    
-    // Apply state filter
     if (_selectedState != 'All') {
-      filtered = filtered.where((price) => price.state == _selectedState).toList();
+      list = list.where((p) => p.state == _selectedState).toList();
     }
-    
-    // Apply commodity filter
     if (_selectedCommodity != 'All') {
-      filtered = filtered.where((price) => price.commodity == _selectedCommodity).toList();
+      list = list.where((p) => p.commodity == _selectedCommodity).toList();
     }
-    
-    // Apply market filter
     if (_selectedMarket != 'All') {
-      filtered = filtered.where((price) => price.market == _selectedMarket).toList();
+      list = list.where((p) => p.market == _selectedMarket).toList();
     }
-    
-    setState(() {
-      _filteredPrices = filtered;
-    });
+    setState(() => _filteredPrices = list);
   }
 
-  void _onSearchChanged(String query) {
-    _applyFilters();
+  void _onSearchChanged(String _) {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 250), _applyFilters);
   }
 
-  void _onFilterChanged() {
-    _loadMarketPrices();
+  int get _sheetFilterCount =>
+      (_selectedState != 'All' ? 1 : 0) +
+      (_selectedCommodity != 'All' ? 1 : 0) +
+      (_selectedMarket != 'All' ? 1 : 0);
+
+  bool get _hasAnyFilter =>
+      _sheetFilterCount > 0 || _searchController.text.isNotEmpty;
+
+  void _clearAll() {
+    final hadState = _selectedState != 'All';
+    _searchController.clear();
+    _selectedState = 'All';
+    _selectedCommodity = 'All';
+    _selectedMarket = 'All';
+    if (hadState) {
+      _loadMarketPrices();
+    } else {
+      _applyFilters();
+    }
   }
 
-  void _clearFilters() {
-    setState(() {
-      _searchController.clear();
-      _selectedState = 'All';
-      _selectedCommodity = 'All';
-      _selectedMarket = 'All';
-    });
-    _applyFilters();
+  Future<void> _refresh() async {
+    setState(() => _isRefreshing = true);
+    await _loadMarketPrices(silent: true);
   }
 
-  Future<void> _onRefresh() async {
-    await _loadMarketPrices();
-    await _loadFilterOptions();
+  /// The most common crops in the loaded data, for one-tap chips.
+  List<String> _topCommodities() {
+    final counts = <String, int>{};
+    for (final p in _allPrices) {
+      counts[p.commodity] = (counts[p.commodity] ?? 0) + 1;
+    }
+    final sorted = counts.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    return sorted.take(8).map((e) => e.key).toList();
   }
+
+  // ───────────────────────── UI ─────────────────────────
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.green[50],
-      appBar: AppBar(
-        title: const Text(
-          'Market Prices',
-          style: TextStyle(fontWeight: FontWeight.bold),
-        ),
-        backgroundColor: Colors.green[700],
-        foregroundColor: Colors.white,
-        elevation: 0,
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.filter_list),
-            onPressed: _showFilterBottomSheet,
-            tooltip: 'Filters',
-          ),
-          IconButton(
-            icon: const Icon(Icons.refresh),
-            onPressed: _onRefresh,
-            tooltip: 'Refresh',
-          ),
-        ],
-      ),
-      body: Column(
-        children: [
-          // Search Bar
-          Container(
-            color: Colors.white,
-            padding: const EdgeInsets.all(16),
-            child: TextField(
-              controller: _searchController,
-              onChanged: _onSearchChanged,
-              decoration: InputDecoration(
-                hintText: 'Search crops, markets, districts...',
-                prefixIcon: Icon(Icons.search, color: Colors.green[700]),
-                suffixIcon: _searchController.text.isNotEmpty
-                    ? IconButton(
-                        icon: Icon(Icons.clear, color: Colors.green[700]),
-                        onPressed: () {
-                          _searchController.clear();
-                          _onSearchChanged('');
-                        },
-                      )
-                    : null,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  borderSide: BorderSide(color: Colors.green[300]!),
-                ),
-                focusedBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  borderSide: BorderSide(color: Colors.green[700]!, width: 2),
-                ),
-                filled: true,
-                fillColor: Colors.green[50],
-              ),
-            ),
-          ),
-          
-          // Active Filters Chips
-          if (_hasActiveFilters())
-            Container(
-              color: Colors.white,
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    if (_selectedState != 'All')
-                      _buildFilterChip('State: $_selectedState', () => setState(() => _selectedState = 'All')),
-                    if (_selectedCommodity != 'All')
-                      _buildFilterChip('Crop: $_selectedCommodity', () => setState(() => _selectedCommodity = 'All')),
-                    if (_selectedMarket != 'All')
-                      _buildFilterChip('Market: $_selectedMarket', () => setState(() => _selectedMarket = 'All')),
-                    if (_hasActiveFilters())
-                      TextButton.icon(
-                        onPressed: _clearFilters,
-                        icon: const Icon(Icons.clear_all, size: 16),
-                        label: const Text('Clear All'),
-                        style: TextButton.styleFrom(
-                          foregroundColor: Colors.green[700],
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-          
-          // Results Count
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            color: Colors.white,
-            child: Text(
-              '${_filteredPrices.length} prices found',
-              style: TextStyle(
-                color: Colors.green[700],
-                fontWeight: FontWeight.w500,
-                fontSize: 14,
-              ),
-            ),
-          ),
-          
-          // Divider
-          Divider(height: 1, color: Colors.green[200]),
-          
-          // Price List
-          Expanded(
-            child: _buildPriceList(),
-          ),
-        ],
-      ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _onRefresh,
-        backgroundColor: Colors.green[700],
-        foregroundColor: Colors.white,
-        icon: const Icon(Icons.refresh),
-        label: const Text('Refresh Prices'),
-      ),
-    );
-  }
-
-  bool _hasActiveFilters() {
-    return _selectedState != 'All' || 
-           _selectedCommodity != 'All' || 
-           _selectedMarket != 'All' ||
-           _searchController.text.isNotEmpty;
-  }
-
-  Widget _buildFilterChip(String label, VoidCallback onRemove) {
-    return Container(
-      margin: const EdgeInsets.only(right: 8),
-      child: InputChip(
-        label: Text(label, style: TextStyle(color: Colors.green[700], fontSize: 12)),
-        onDeleted: onRemove,
-        backgroundColor: Colors.green[50],
-        deleteIconColor: Colors.green[700],
-        side: BorderSide(color: Colors.green[300]!),
-      ),
-    );
-  }
-
-  Widget _buildPriceList() {
-    if (_isLoading) {
-      return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            CircularProgressIndicator(
-              valueColor: AlwaysStoppedAnimation<Color>(Colors.green[700]!),
-            ),
-            const SizedBox(height: 16),
-            Text(
-              'Loading market prices...',
-              style: TextStyle(
-                color: Colors.green[700],
-                fontSize: 16,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
+    return AppTheme.wrap(
+      Scaffold(
+        appBar: AppBar(
+          title: const Text('Market prices'),
+          actions: [
+            _isRefreshing
+                ? const Padding(
+                    padding: EdgeInsets.all(16),
+                    child: SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: CircularProgressIndicator(strokeWidth: 2.5),
+                    ),
+                  )
+                : IconButton(
+                    icon: const Icon(Icons.refresh_rounded),
+                    tooltip: 'Refresh prices',
+                    onPressed: _refresh,
+                  ),
           ],
         ),
-      );
-    }
+        body: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: SearchBox(
+                      controller: _searchController,
+                      hint: 'Search crop, market or district',
+                      onChanged: _onSearchChanged,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  FilterButton(
+                    activeCount: _sheetFilterCount,
+                    onPressed: _showFilterSheet,
+                  ),
+                ],
+              ),
+            ),
+            _buildQuickChips(),
+            _buildCountRow(),
+            Expanded(child: _buildBody()),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildQuickChips() {
+    final top = _topCommodities();
+    final myState = _myStateInData;
+
+    if (top.isEmpty && myState == null) return const SizedBox(height: 4);
+
+    return SizedBox(
+      height: 44,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        children: [
+          if (myState != null)
+            QuickChip(
+              label: 'Near me · $myState',
+              icon: Icons.near_me_rounded,
+              selected: _selectedState == myState,
+              onTap: () {
+                _selectedState = _selectedState == myState ? 'All' : myState;
+                _loadMarketPrices();
+              },
+            ),
+          QuickChip(
+            label: 'All crops',
+            selected: _selectedCommodity == 'All',
+            onTap: () {
+              _selectedCommodity = 'All';
+              _applyFilters();
+            },
+          ),
+          for (final c in top)
+            QuickChip(
+              label: c,
+              selected: _selectedCommodity == c,
+              onTap: () {
+                _selectedCommodity = _selectedCommodity == c ? 'All' : c;
+                _applyFilters();
+              },
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCountRow() {
+    final updated = _loadedAt == null
+        ? ''
+        : 'Updated ${DateFormat('h:mm a').format(_loadedAt!)}';
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              _isLoading
+                  ? 'Loading prices…'
+                  : '${_filteredPrices.length} prices${updated.isEmpty ? '' : '  •  $updated'}',
+              style: const TextStyle(
+                color: AppColors.muted,
+                fontWeight: FontWeight.w600,
+                fontSize: 13.5,
+              ),
+            ),
+          ),
+          if (_hasAnyFilter)
+            TextButton(
+              onPressed: _clearAll,
+              style: TextButton.styleFrom(
+                foregroundColor: AppColors.primary,
+                visualDensity: VisualDensity.compact,
+              ),
+              child: const Text('Clear all'),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBody() {
+    if (_isLoading) return const SkeletonList(itemHeight: 96);
 
     if (_errorMessage != null) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(Icons.error_outline, size: 64, color: Colors.red[400]),
-              const SizedBox(height: 16),
-              Text(
-                'Unable to Load Prices',
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
-                  color: Colors.red[700],
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                _errorMessage!,
-                style: TextStyle(color: Colors.red[600]),
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 24),
-              ElevatedButton.icon(
-                onPressed: _onRefresh,
-                icon: const Icon(Icons.refresh),
-                label: const Text('Try Again'),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.green[700],
-                  foregroundColor: Colors.white,
-                ),
-              ),
-            ],
-          ),
-        ),
+      return EmptyState(
+        icon: Icons.wifi_off_rounded,
+        isError: true,
+        title: 'Prices did not load',
+        message: _errorMessage!,
+        actionLabel: 'Try again',
+        onAction: _loadMarketPrices,
       );
     }
 
     if (_filteredPrices.isEmpty) {
-      return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(Icons.search_off, size: 64, color: Colors.green[300]),
-            const SizedBox(height: 16),
-            Text(
-              'No prices found',
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.bold,
-                color: Colors.green[700],
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'Try adjusting your search or filters',
-              style: TextStyle(color: Colors.green[600]),
-            ),
-            const SizedBox(height: 24),
-            TextButton.icon(
-              onPressed: _clearFilters,
-              icon: const Icon(Icons.clear_all),
-              label: const Text('Clear All Filters'),
-              style: TextButton.styleFrom(
-                foregroundColor: Colors.green[700],
-              ),
-            ),
-          ],
-        ),
+      return EmptyState(
+        icon: Icons.search_off_rounded,
+        title: 'No prices found',
+        message: 'Try another crop or market, or clear the filters.',
+        actionLabel: 'Clear filters',
+        onAction: _clearAll,
       );
     }
 
     return RefreshIndicator(
-      onRefresh: _onRefresh,
-      color: Colors.green[700],
-      child: ListView.builder(
-        controller: _scrollController,
-        padding: const EdgeInsets.all(16),
+      color: AppColors.primary,
+      onRefresh: _refresh,
+      child: ListView.separated(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
         itemCount: _filteredPrices.length,
-        itemBuilder: (context, index) {
-          final price = _filteredPrices[index];
-          return MarketPriceCard(
-            price: price,
-            onTap: () => _showPriceDetail(price),
-          );
-        },
+        separatorBuilder: (_, __) => const SizedBox(height: 12),
+        itemBuilder: (context, i) => _PriceCard(
+          price: _filteredPrices[i],
+          onTap: () => _showPriceDetail(_filteredPrices[i]),
+        ),
       ),
     );
   }
 
-  void _showFilterBottomSheet() {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (context) => _buildFilterBottomSheet(),
-    );
-  }
+  // ───────────────────────── Filter sheet ─────────────────────────
 
-  Widget _buildFilterBottomSheet() {
-    return Container(
-      height: MediaQuery.of(context).size.height * 0.7,
-      decoration: const BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      child: Column(
-        children: [
-          // Handle bar
-          Container(
-            margin: const EdgeInsets.only(top: 12),
-            width: 40,
-            height: 4,
-            decoration: BoxDecoration(
-              color: Colors.green[300],
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
-          
-          // Header
-          Padding(
-            padding: const EdgeInsets.all(20),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  'Filters',
-                  style: TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.green[900],
-                  ),
-                ),
-                TextButton(
-                  onPressed: () {
-                    _clearFilters();
-                    Navigator.pop(context);
-                  },
-                  child: Text(
-                    'Clear All',
-                    style: TextStyle(color: Colors.green[700], fontWeight: FontWeight.w600),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          
-          Divider(height: 1, color: Colors.green[200]),
-          
-          // Filter Options
-          Expanded(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+  void _showFilterSheet() {
+    var state = _selectedState;
+    var commodity = _selectedCommodity;
+    var market = _selectedMarket;
+
+    showAppSheet(
+      context,
+      initialSize: 0.8,
+      builder: (ctx, controller) => StatefulBuilder(
+        builder: (ctx, setSheet) => Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 14, 12, 6),
+              child: Row(
                 children: [
-                  _buildFilterSection('State', _states, _selectedState, (value) {
-                    setState(() => _selectedState = value);
-                  }),
-                  const SizedBox(height: 20),
-                  _buildFilterSection('Commodity', _commodities, _selectedCommodity, (value) {
-                    setState(() => _selectedCommodity = value);
-                  }),
-                  const SizedBox(height: 20),
-                  _buildFilterSection('Market', _markets, _selectedMarket, (value) {
-                    setState(() => _selectedMarket = value);
-                  }),
+                  const Expanded(
+                    child: Text('Filter prices',
+                        style: TextStyle(
+                            fontSize: 20,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.ink)),
+                  ),
+                  TextButton(
+                    onPressed: () => setSheet(() {
+                      state = 'All';
+                      commodity = 'All';
+                      market = 'All';
+                    }),
+                    child: const Text('Reset'),
+                  ),
                 ],
               ),
             ),
-          ),
-          
-          // Apply Button
-          Padding(
-            padding: const EdgeInsets.all(20),
-            child: SizedBox(
-              width: double.infinity,
-              child: ElevatedButton(
-                onPressed: () {
-                  _onFilterChanged();
-                  Navigator.pop(context);
-                },
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.green[700],
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(vertical: 16),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
+            Expanded(
+              child: ListView(
+                controller: controller,
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+                children: [
+                  ChoiceSection(
+                    title: 'State',
+                    options: _states,
+                    selected: state,
+                    onChanged: (v) => setSheet(() => state = v),
                   ),
-                ),
-                child: const Text(
-                  'Apply Filters',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                  const SizedBox(height: 24),
+                  ChoiceSection(
+                    title: 'Crop',
+                    options: _commodities,
+                    selected: commodity,
+                    onChanged: (v) => setSheet(() => commodity = v),
+                  ),
+                  const SizedBox(height: 24),
+                  ChoiceSection(
+                    title: 'Market',
+                    options: _markets,
+                    selected: market,
+                    onChanged: (v) => setSheet(() => market = v),
+                  ),
+                ],
+              ),
+            ),
+            SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+                child: SizedBox(
+                  width: double.infinity,
+                  height: 54,
+                  child: FilledButton(
+                    onPressed: () {
+                      final stateChanged = state != _selectedState;
+                      _selectedState = state;
+                      _selectedCommodity = commodity;
+                      _selectedMarket = market;
+                      Navigator.pop(ctx);
+                      // Only a new state needs a fresh download.
+                      if (stateChanged) {
+                        _loadMarketPrices();
+                      } else {
+                        _applyFilters();
+                      }
+                    },
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppColors.primary,
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14)),
+                    ),
+                    child: const Text('Show prices',
+                        style:
+                            TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+                  ),
                 ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
 
-  Widget _buildFilterSection(String title, List<String> options, String selected, ValueChanged<String> onChanged) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          title,
-          style: TextStyle(
-            fontSize: 16,
-            fontWeight: FontWeight.bold,
-            color: Colors.green[900],
-          ),
-        ),
-        const SizedBox(height: 12),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: options.map((option) {
-            final isSelected = option == selected;
-            return FilterChip(
-              label: Text(option, style: TextStyle(fontSize: 13)),
-              selected: isSelected,
-              onSelected: (selected) => onChanged(option),
-              backgroundColor: Colors.green[50],
-              selectedColor: Colors.green[100],
-              checkmarkColor: Colors.green[700],
-              labelStyle: TextStyle(
-                color: isSelected ? Colors.green[700] : Colors.green[800],
-                fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
-              ),
-              side: BorderSide(color: isSelected ? Colors.green[700]! : Colors.green[300]!),
-            );
-          }).toList(),
-        ),
-      ],
-    );
-  }
+  // ───────────────────────── Detail sheet ─────────────────────────
 
   void _showPriceDetail(CropPrice price) {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (context) => _buildPriceDetailSheet(price),
-    );
-  }
-
-  Widget _buildPriceDetailSheet(CropPrice price) {
-    return Container(
-      height: MediaQuery.of(context).size.height * 0.6,
-      decoration: const BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      child: Column(
+    showAppSheet(
+      context,
+      initialSize: 0.62,
+      builder: (ctx, controller) => ListView(
+        controller: controller,
+        padding: const EdgeInsets.fromLTRB(20, 18, 20, 32),
         children: [
-          // Handle bar
-          Container(
-            margin: const EdgeInsets.only(top: 12),
-            width: 40,
-            height: 4,
-            decoration: BoxDecoration(
-              color: Colors.green[300],
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
-          
-          // Header
-          Padding(
-            padding: const EdgeInsets.all(20),
-            child: Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: Colors.green[100],
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Icon(Icons.agriculture, color: Colors.green[700], size: 28),
+          Row(
+            children: [
+              Container(
+                width: 54,
+                height: 54,
+                decoration: BoxDecoration(
+                  color: AppColors.tint,
+                  borderRadius: BorderRadius.circular(16),
                 ),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        price.commodity,
-                        style: TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.bold,
-                          color: Colors.green[900],
-                        ),
-                      ),
-                      Text(
-                        price.variety,
-                        style: TextStyle(
-                          fontSize: 14,
-                          color: Colors.green[600],
-                        ),
-                      ),
-                    ],
-                  ),
+                child: const Icon(Icons.grass_rounded,
+                    color: AppColors.primary, size: 30),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(price.commodity,
+                        style: const TextStyle(
+                            fontSize: 22,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.ink)),
+                    if (price.variety.trim().isNotEmpty)
+                      Text(price.variety,
+                          style: const TextStyle(
+                              fontSize: 14, color: AppColors.muted)),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 18),
+          Container(
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+              color: AppColors.deep,
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Modal price',
+                    style: TextStyle(
+                        color: Colors.white.withOpacity(0.75), fontSize: 13.5)),
+                const SizedBox(height: 4),
+                Text(price.formattedModalPrice,
+                    style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 32,
+                        fontWeight: FontWeight.w800)),
+                const SizedBox(height: 2),
+                Text(price.unit,
+                    style: TextStyle(
+                        color: Colors.white.withOpacity(0.75), fontSize: 13.5)),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    const Icon(Icons.swap_vert_rounded,
+                        size: 18, color: AppColors.gold),
+                    const SizedBox(width: 6),
+                    Text('Range  ${price.formattedPriceRange}',
+                        style: const TextStyle(
+                            color: AppColors.gold,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 14.5)),
+                  ],
                 ),
               ],
             ),
           ),
-          
-          Divider(height: 1, color: Colors.green[200]),
-          
-          // Details
-          Expanded(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                children: [
-                  _buildDetailRow('Market', price.market, Icons.store),
-                  _buildDetailRow('District', price.district, Icons.location_city),
-                  _buildDetailRow('State', price.state, Icons.map),
-                  _buildDetailRow('Modal Price', price.formattedModalPrice, Icons.currency_rupee, isHighlight: true),
-                  _buildDetailRow('Price Range', price.formattedPriceRange, Icons.attach_money),
-                  _buildDetailRow('Unit', price.unit, Icons.straighten),
-                  _buildDetailRow('Last Updated', DateFormat('dd MMM yyyy, HH:mm').format(price.date), Icons.access_time),
-                  _buildDetailRow('Data Source', price.source, Icons.info_outline),
-                ],
-              ),
+          const SizedBox(height: 18),
+          _detailRow(Icons.store_mall_directory_outlined, 'Market', price.market),
+          _detailRow(Icons.location_city_outlined, 'District', price.district),
+          _detailRow(Icons.map_outlined, 'State', price.state),
+          _detailRow(Icons.schedule_rounded, 'Last updated',
+              DateFormat('d MMM yyyy, h:mm a').format(price.date)),
+          _detailRow(Icons.info_outline_rounded, 'Data source', price.source),
+          const SizedBox(height: 14),
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: AppColors.gold.withOpacity(0.12),
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: const Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(Icons.lightbulb_outline_rounded,
+                    color: AppColors.warn, size: 22),
+                SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'These prices are a guide. Confirm the rate at your mandi before you sell.',
+                    style: TextStyle(
+                        fontSize: 14, height: 1.4, color: AppColors.ink),
+                  ),
+                ),
+              ],
             ),
           ),
         ],
@@ -642,42 +603,132 @@ class _MarketPriceScreenState extends State<MarketPriceScreen> {
     );
   }
 
-  Widget _buildDetailRow(String label, String value, IconData icon, {bool isHighlight = false}) {
+  Widget _detailRow(IconData icon, String label, String value) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 10),
+      padding: const EdgeInsets.symmetric(vertical: 9),
+      child: Row(
+        children: [
+          Icon(icon, size: 22, color: AppColors.primary),
+          const SizedBox(width: 14),
+          SizedBox(
+            width: 104,
+            child: Text(label,
+                style: const TextStyle(fontSize: 14, color: AppColors.muted)),
+          ),
+          Expanded(
+            child: Text(
+              value.isEmpty ? '-' : value,
+              textAlign: TextAlign.right,
+              style: const TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
+                color: AppColors.ink,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ───────────────────────── Card ─────────────────────────
+
+class _PriceCard extends StatelessWidget {
+  final CropPrice price;
+  final VoidCallback onTap;
+
+  const _PriceCard({Key? key, required this.price, required this.onTap})
+      : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    final place = [price.market, price.district]
+        .where((s) => s.trim().isNotEmpty)
+        .join(', ');
+
+    return AppCard(
+      onTap: onTap,
+      padding: const EdgeInsets.all(14),
       child: Row(
         children: [
           Container(
-            padding: const EdgeInsets.all(10),
+            width: 48,
+            height: 48,
+            alignment: Alignment.center,
             decoration: BoxDecoration(
-              color: Colors.green[50],
-              borderRadius: BorderRadius.circular(10),
+              color: AppColors.tint,
+              borderRadius: BorderRadius.circular(14),
             ),
-            child: Icon(icon, color: Colors.green[700], size: 20),
+            child: Text(
+              price.commodity.isEmpty ? '?' : price.commodity[0].toUpperCase(),
+              style: const TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w800,
+                color: AppColors.dark,
+              ),
+            ),
           ),
-          const SizedBox(width: 16),
+          const SizedBox(width: 14),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: Colors.green[600],
-                    fontWeight: FontWeight.w500,
+                  price.commodity,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.ink,
                   ),
                 ),
-                Text(
-                  value,
-                  style: TextStyle(
-                    fontSize: isHighlight ? 18 : 16,
-                    fontWeight: isHighlight ? FontWeight.bold : FontWeight.w500,
-                    color: isHighlight ? Colors.green[700] : Colors.green[900],
+                if (price.variety.trim().isNotEmpty)
+                  Text(
+                    price.variety,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 13, color: AppColors.muted),
                   ),
+                const SizedBox(height: 4),
+                Row(
+                  children: [
+                    const Icon(Icons.location_on_outlined,
+                        size: 14, color: AppColors.muted),
+                    const SizedBox(width: 3),
+                    Expanded(
+                      child: Text(
+                        place,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            fontSize: 12.5, color: AppColors.muted),
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
+          ),
+          const SizedBox(width: 10),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Text(
+                price.formattedModalPrice,
+                style: const TextStyle(
+                  fontSize: 19,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.primary,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                price.unit,
+                style: const TextStyle(fontSize: 12, color: AppColors.muted),
+              ),
+            ],
           ),
         ],
       ),

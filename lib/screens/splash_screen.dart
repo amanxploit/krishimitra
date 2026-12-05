@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+
+import '../theme/app_theme.dart';
 import 'home_screen.dart';
 
 class SplashScreen extends StatefulWidget {
@@ -8,144 +10,180 @@ class SplashScreen extends StatefulWidget {
   State<SplashScreen> createState() => _SplashScreenState();
 }
 
-class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderStateMixin {
-  late AnimationController _animationController;
-  late Animation<double> _fadeAnimation;
-  late Animation<double> _scaleAnimation;
+class _SplashScreenState extends State<SplashScreen>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  late final Animation<double> _logoFade;
+  late final Animation<double> _logoScale;
+  late final Animation<double> _textFade;
+  late final Animation<double> _progress;
 
   @override
   void initState() {
     super.initState();
-    
-    _animationController = AnimationController(
-      duration: const Duration(milliseconds: 2000),
+
+    _controller = AnimationController(
       vsync: this,
+      duration: const Duration(milliseconds: 2200),
     );
-    
-    _fadeAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
-      CurvedAnimation(parent: _animationController, curve: Curves.easeInOut),
+
+    _logoFade = CurvedAnimation(
+      parent: _controller,
+      curve: const Interval(0.0, 0.3, curve: Curves.easeOut),
     );
-    
-    _scaleAnimation = Tween<double>(begin: 0.5, end: 1.0).animate(
-      CurvedAnimation(parent: _animationController, curve: Curves.elasticOut),
+    _logoScale = Tween<double>(begin: 0.6, end: 1.0).animate(
+      CurvedAnimation(
+        parent: _controller,
+        curve: const Interval(0.0, 0.5, curve: Curves.easeOutBack),
+      ),
     );
-    
-    _animationController.forward();
-    
-    // Navigate to home screen after animation
-    Future.delayed(const Duration(milliseconds: 3000), () {
-      if (mounted) {
-        Navigator.of(context).pushReplacement(
-          MaterialPageRoute(builder: (context) => const HomeScreen()),
-        );
-      }
-    });
+    _textFade = CurvedAnimation(
+      parent: _controller,
+      curve: const Interval(0.35, 0.75, curve: Curves.easeOut),
+    );
+    _progress = CurvedAnimation(
+      parent: _controller,
+      curve: const Interval(0.1, 1.0, curve: Curves.easeInOut),
+    );
+
+    _controller.forward().whenComplete(_openHome);
+  }
+
+  Future<void> _openHome() async {
+    await Future.delayed(const Duration(milliseconds: 250));
+    if (!mounted) return;
+    Navigator.of(context).pushReplacement(
+      PageRouteBuilder(
+        transitionDuration: const Duration(milliseconds: 500),
+        pageBuilder: (_, __, ___) => const HomeScreen(),
+        transitionsBuilder: (_, animation, __, child) =>
+            FadeTransition(opacity: animation, child: child),
+      ),
+    );
   }
 
   @override
   void dispose() {
-    _animationController.dispose();
+    _controller.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: Container(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [
-              Colors.green[700]!,
-              Colors.green[900]!,
-            ],
+      backgroundColor: AppColors.deep,
+      body: Stack(
+        children: [
+          // Soft rings in the background
+          Positioned(
+            top: -120,
+            right: -120,
+            child: _ring(320, 0.06),
           ),
-        ),
-        child: Center(
-          child: AnimatedBuilder(
-            animation: _animationController,
-            builder: (context, child) {
-              return FadeTransition(
-                opacity: _fadeAnimation,
-                child: ScaleTransition(
-                  scale: _scaleAnimation,
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      // App Logo
-                      Container(
-                        width: 120,
-                        height: 120,
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          shape: BoxShape.circle,
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withOpacity(0.2),
-                              blurRadius: 20,
-                              offset: const Offset(0, 10),
-                            ),
-                          ],
-                        ),
-                        child: Icon(
-                          Icons.agriculture,
-                          size: 60,
-                          color: Colors.green[700],
-                        ),
+          Positioned(
+            bottom: -160,
+            left: -140,
+            child: _ring(380, 0.05),
+          ),
+          Positioned(
+            bottom: 40,
+            left: 30,
+            child: _ring(120, 0.05),
+          ),
+
+          Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                FadeTransition(
+                  opacity: _logoFade,
+                  child: ScaleTransition(
+                    scale: _logoScale,
+                    child: Container(
+                      width: 112,
+                      height: 112,
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        shape: BoxShape.circle,
+                        border: Border.all(color: AppColors.gold, width: 4),
                       ),
-                      
-                      const SizedBox(height: 30),
-                      
-                      // App Name
+                      child: const Icon(
+                        Icons.agriculture_rounded,
+                        size: 58,
+                        color: AppColors.primary,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 28),
+                FadeTransition(
+                  opacity: _textFade,
+                  child: Column(
+                    children: [
                       const Text(
                         'KrishiMitra',
                         style: TextStyle(
-                          fontSize: 36,
-                          fontWeight: FontWeight.bold,
+                          fontSize: 38,
+                          fontWeight: FontWeight.w800,
                           color: Colors.white,
-                          letterSpacing: 1.5,
-                          shadows: [
-                            Shadow(
-                              blurRadius: 10,
-                              color: Colors.black26,
-                              offset: Offset(0, 2),
-                            ),
-                          ],
+                          letterSpacing: 0.5,
                         ),
                       ),
-                      
-                      const SizedBox(height: 10),
-                      
-                      // Tagline
+                      const SizedBox(height: 8),
                       Text(
-                        'Your Farming Companion',
+                        'Crop help, prices and weather in one place',
+                        textAlign: TextAlign.center,
                         style: TextStyle(
-                          fontSize: 18,
-                          color: Colors.green[100],
-                          fontWeight: FontWeight.w500,
+                          fontSize: 15,
+                          color: Colors.white.withOpacity(0.78),
                         ),
                       ),
-                      
-                      const SizedBox(height: 50),
-                      
-                      // Loading Indicator
-                      SizedBox(
-                        width: 40,
-                        height: 40,
-                        child: CircularProgressIndicator(
-                          valueColor: AlwaysStoppedAnimation<Color>(Colors.green[100]!),
-                          strokeWidth: 3,
+                      const SizedBox(height: 4),
+                      Text(
+                        'आपका खेती का साथी',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.gold.withOpacity(0.95),
                         ),
                       ),
                     ],
                   ),
                 ),
-              );
-            },
+              ],
+            ),
           ),
-        ),
+
+          // Thin progress line at the bottom
+          Positioned(
+            left: 48,
+            right: 48,
+            bottom: 56,
+            child: AnimatedBuilder(
+              animation: _progress,
+              builder: (_, __) => ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: LinearProgressIndicator(
+                  value: _progress.value,
+                  minHeight: 4,
+                  backgroundColor: Colors.white.withOpacity(0.12),
+                  valueColor: const AlwaysStoppedAnimation(AppColors.gold),
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
+
+  Widget _ring(double size, double opacity) => Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          border: Border.all(color: Colors.white.withOpacity(opacity * 2), width: 2),
+          color: Colors.white.withOpacity(opacity),
+        ),
+      );
 }
