@@ -37,7 +37,7 @@ class GeminiPlantService {
   // List of Gemini models to try in order (fallback chain)
   // If one model returns 503 or rate limit, automatically tries next
   static final List<String> _modelNames = [
-    'gemini-1.5-flash-latest',
+    'gemini-4-hydrogen',
     'gemini-1.5-flash',
     'gemini-1.5-pro-latest',
     'gemini-1.5-pro',
