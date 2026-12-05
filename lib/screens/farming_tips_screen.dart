@@ -40,8 +40,6 @@ class _FarmingTipsScreenState extends State<FarmingTipsScreen> {
     super.dispose();
   }
 
-  // ───────────────────────── Data ─────────────────────────
-
   void _load() {
     try {
       final tips = FarmingTipsService.getAllTips();
@@ -62,7 +60,6 @@ class _FarmingTipsScreenState extends State<FarmingTipsScreen> {
     }
   }
 
-  /// Filtering is instant and local: no spinner flicker while typing.
   void _applyFilters() {
     var list = _allTips;
 
@@ -111,8 +108,6 @@ class _FarmingTipsScreenState extends State<FarmingTipsScreen> {
     _applyFilters();
   }
 
-  // ───────────────────────── UI ─────────────────────────
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -129,7 +124,6 @@ class _FarmingTipsScreenState extends State<FarmingTipsScreen> {
       ),
       body: Column(
         children: [
-          // Search Bar
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
             child: TextField(
@@ -219,9 +213,7 @@ class _FarmingTipsScreenState extends State<FarmingTipsScreen> {
 
   Widget _buildBody() {
     if (_isLoading) {
-      return const Center(
-        child: CircularProgressIndicator(color: Colors.green),
-      );
+      return const Center(child: CircularProgressIndicator(color: Colors.green));
     }
 
     if (_errorMessage != null) {
@@ -231,20 +223,12 @@ class _FarmingTipsScreenState extends State<FarmingTipsScreen> {
           children: [
             const Icon(Icons.cloud_off_rounded, size: 64, color: Colors.red),
             const SizedBox(height: 16),
-            Text(
-              'Tips did not load',
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.bold,
-                color: Colors.red[700],
-              ),
-            ),
+            Text('Tips did not load',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.red[700])),
             const SizedBox(height: 8),
-            Text(
-              _errorMessage!,
-              style: TextStyle(color: Colors.red[600]),
-              textAlign: TextAlign.center,
-            ),
+            Text(_errorMessage!,
+                style: TextStyle(color: Colors.red[600]),
+                textAlign: TextAlign.center),
             const SizedBox(height: 24),
             ElevatedButton(
               onPressed: _load,
@@ -266,19 +250,11 @@ class _FarmingTipsScreenState extends State<FarmingTipsScreen> {
           children: [
             const Icon(Icons.search_off_rounded, size: 64, color: Colors.green),
             const SizedBox(height: 16),
-            Text(
-              'No tips found',
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.bold,
-                color: Colors.green[700],
-              ),
-            ),
+            Text('No tips found',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.green[700])),
             const SizedBox(height: 8),
-            Text(
-              'Try a different word or remove some filters.',
-              style: TextStyle(color: Colors.green[600]),
-            ),
+            Text('Try a different word or remove some filters.',
+                style: TextStyle(color: Colors.green[600])),
             const SizedBox(height: 24),
             ElevatedButton(
               onPressed: _clearAll,
@@ -308,8 +284,6 @@ class _FarmingTipsScreenState extends State<FarmingTipsScreen> {
     );
   }
 
-  // ───────────────────────── Filter Sheet ─────────────────────────
-
   void _showFilterSheet() {
     var difficulty = _selectedDifficulty;
     var season = _selectedSeason;
@@ -330,11 +304,7 @@ class _FarmingTipsScreenState extends State<FarmingTipsScreen> {
                 children: [
                   const Expanded(
                     child: Text('Filter tips',
-                        style: TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.w800,
-                          color: Colors.green[900],
-                        )),
+                        style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: Colors.green[900])),
                   ),
                   TextButton(
                     onPressed: () => setSheet(() {
@@ -390,10 +360,8 @@ class _FarmingTipsScreenState extends State<FarmingTipsScreen> {
                         borderRadius: BorderRadius.circular(14),
                       ),
                     ),
-                    child: const Text(
-                      'Show tips',
-                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
-                    ),
+                    child: const Text('Show tips',
+                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
                   ),
                 ),
               ),
@@ -403,8 +371,6 @@ class _FarmingTipsScreenState extends State<FarmingTipsScreen> {
       ),
     );
   }
-
-  // ───────────────────────── Tip Card ─────────────────────────
 
   Widget _TipCard({required FarmingTip tip, required VoidCallback onTap}) {
     return Card(
@@ -471,14 +437,12 @@ class _FarmingTipsScreenState extends State<FarmingTipsScreen> {
                   ),
                 ],
               ),
-            ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
-
-  // ───────────────────────── Detail Sheet ─────────────────────────
 
   void _showTipDetail(BuildContext context, FarmingTip tip) {
     showModalBottomSheet(
@@ -509,25 +473,16 @@ class _FarmingTipsScreenState extends State<FarmingTipsScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      tip.title,
-                      style: const TextStyle(
-                        fontSize: 21,
-                        height: 1.2,
-                        fontWeight: FontWeight.w800,
-                        color: Colors.green[900],
-                      ),
-                    ),
+                    Text(tip.title,
+                        style: const TextStyle(fontSize: 21, height: 1.2, fontWeight: FontWeight.w800, color: Colors.green[900])),
                     const SizedBox(height: 4),
-                    Text(
-                      '${tip.category}  •  ${tip.subcategory}',
-                      style: const TextStyle(fontSize: 13.5, color: Colors.green[700]),
-                    ),
+                    Text('${tip.category}  •  ${tip.subcategory}',
+                        style: const TextStyle(fontSize: 13.5, color: Colors.green[700])),
                   ],
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
           const SizedBox(height: 16),
           Wrap(
             spacing: 8,
@@ -541,38 +496,27 @@ class _FarmingTipsScreenState extends State<FarmingTipsScreen> {
           const SizedBox(height: 22),
           Container(
             padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: Colors.green[50],
-              borderRadius: BorderRadius.circular(18),
-            ),
+            decoration: BoxDecoration(color: Colors.green[50], borderRadius: BorderRadius.circular(18)),
             child: Text(
               tip.description,
-              style: const TextStyle(
-                fontSize: 15.5,
-                height: 1.5,
-                color: Colors.green[800],
-                fontWeight: FontWeight.w500,
-              ),
+              style: const TextStyle(fontSize: 15.5, height: 1.5, color: Colors.green[800], fontWeight: FontWeight.w500),
             ),
           ),
           const SizedBox(height: 24),
           const Text('How to do it',
-              style: TextStyle(
-                  fontSize: 18, fontWeight: FontWeight.w800, color: Colors.green[900])),
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Colors.green[900])),
           const SizedBox(height: 12),
           _GuideText(text: tip.detailedContent),
           if (tip.tags.isNotEmpty) ...[
             const SizedBox(height: 24),
             const Text('Related topics',
-                style: TextStyle(
-                    fontSize: 16, fontWeight: FontWeight.w800, color: Colors.green[900])),
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: Colors.green[900])),
             const SizedBox(height: 10),
             Wrap(
               spacing: 8,
               runSpacing: 8,
               children: [
-                for (final tag in tip.tags)
-                  _MetaPill(text: tag, color: Colors.green[600]),
+                for (final tag in tip.tags) _MetaPill(text: tag, color: Colors.green[600]),
               ],
             ),
           ],
@@ -581,14 +525,9 @@ class _FarmingTipsScreenState extends State<FarmingTipsScreen> {
     );
   }
 
-  /// Turns long guide text into readable blocks: steps, bullets, headings
-  /// and paragraphs. Also removes any Markdown symbols.
-  class _GuideText extends StatelessWidget {
-    final String text;
-    const _GuideText({Key? key, required this.text}) : super(key: key);
-
-    static final _numbered = RegExp(r'^(\d+)[.)]\s+(.*)$');
-    static final _bullet = RegExp(r'^[-•*]\s+(.*)$');
+  Widget _GuideText({required String text}) {
+    final _numbered = RegExp(r'^(\d+)[.)]\s+(.*)$');
+    final _bullet = RegExp(r'^[-•*]\s+(.*)$');
 
     String _clean(String s) {
       return s
@@ -599,91 +538,70 @@ class _FarmingTipsScreenState extends State<FarmingTipsScreen> {
           .trim();
     }
 
-    @override
-    Widget build(BuildContext context) {
-      final lines = text
-          .split(RegExp(r'\r?\n'))
-          .map((l) => l.trim())
-          .where((l) => l.isNotEmpty)
-          .toList();
+    final lines = text.split(RegExp(r'\r?\n')).map((l) => l.trim()).where((l) => l.isNotEmpty).toList();
 
-      final children = <Widget>[];
-      for (final raw in lines) {
-        final numbered = _numbered.firstMatch(raw);
-        final bullet = _bullet.firstMatch(raw);
+    final children = <Widget>[];
+    for (final raw in lines) {
+      final numbered = _numbered.firstMatch(raw);
+      final bullet = _bullet.firstMatch(raw);
 
-        if (numbered != null) {
-          children.add(_row(
-            leading: Container(
-              width: 28,
-              height: 28,
-              alignment: Alignment.center,
-              decoration: const BoxDecoration(
-                color: Colors.green,
-                shape: BoxShape.circle,
-              ),
-              child: Text(numbered.group(1)!,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w800,
-                    fontSize: 13,
-                  )),
+      if (numbered != null) {
+        children.add(_row(
+          leading: Container(
+            width: 28,
+            height: 28,
+            alignment: Alignment.center,
+            decoration: const BoxDecoration(color: Colors.green, shape: BoxShape.circle),
+            child: Text(numbered.group(1)!,
+                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 13)),
+          ),
+          text: _clean(numbered.group(2)!),
+        ));
+      } else if (bullet != null) {
+        children.add(_row(
+          leading: const Padding(
+            padding: EdgeInsets.only(top: 7, left: 9, right: 9),
+            child: Icon(Icons.circle, size: 8, color: Colors.green),
+          ),
+          text: _clean(bullet.group(1)!),
+        ));
+      } else {
+        final clean = _clean(raw);
+        final isHeading = clean.endsWith(':') && clean.length < 50;
+        children.add(Padding(
+          padding: EdgeInsets.only(top: isHeading ? 10 : 0, bottom: 10),
+          child: Text(
+            clean,
+            style: TextStyle(
+              fontSize: isHeading ? 16 : 15,
+              height: 1.55,
+              fontWeight: isHeading ? FontWeight.w800 : FontWeight.w400,
+              color: Colors.green[800],
             ),
-            text: _clean(numbered.group(2)!),
-          ));
-        } else if (bullet != null) {
-          children.add(_row(
-            leading: const Padding(
-              padding: EdgeInsets.only(top: 7, left: 9, right: 9),
-              child: Icon(Icons.circle, size: 8, color: Colors.green),
-            ),
-            text: _clean(bullet.group(1)!),
-          ));
-        } else {
-          final clean = _clean(raw);
-          final isHeading = clean.endsWith(':') && clean.length < 50;
-          children.add(Padding(
-            padding: EdgeInsets.only(top: isHeading ? 10 : 0, bottom: 10),
-            child: Text(
-              clean,
-              style: TextStyle(
-                fontSize: isHeading ? 16 : 15,
-                height: 1.55,
-                fontWeight: isHeading ? FontWeight.w800 : FontWeight.w400,
-                color: Colors.green[800],
-              ),
-            ),
-          ));
-        }
+          ),
+        ));
       }
-
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: children,
-      );
     }
 
-    Widget _row({required Widget leading, required String text}) {
-      return Padding(
-        padding: const EdgeInsets.only(bottom: 12),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            leading,
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                text,
-                style: const TextStyle(fontSize: 15, height: 1.5, color: Colors.green[800]),
-              ),
-            ),
-          ],
-        ),
-      );
-    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: children);
   }
 
-  // ───────────────────────── Helpers ─────────────────────────
+  Widget _row({required Widget leading, required String text}) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          leading,
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(text,
+                style: const TextStyle(fontSize: 15, height: 1.5, color: Colors.green[800])),
+          ),
+        ],
+      ),
+    );
+  }
 
   Widget _MetaPill({required String text, required Color color}) {
     return Container(
@@ -694,8 +612,7 @@ class _FarmingTipsScreenState extends State<FarmingTipsScreen> {
         border: Border.all(color: color.withOpacity(0.45)),
       ),
       child: Text(text,
-          style: const TextStyle(
-              color: Colors.green[800], fontWeight: FontWeight.w800, fontSize: 13)),
+          style: const TextStyle(color: Colors.green[800], fontWeight: FontWeight.w800, fontSize: 13)),
     );
   }
 
@@ -731,14 +648,8 @@ class _FarmingTipsScreenState extends State<FarmingTipsScreen> {
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-          child: Text(
-            title,
-            style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.bold,
-              color: Colors.green[900],
-            ),
-          ),
+          child: Text(title,
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.green[900])),
         ),
         Wrap(
           spacing: 8,
@@ -758,9 +669,42 @@ class _FarmingTipsScreenState extends State<FarmingTipsScreen> {
               ),
               side: BorderSide(color: isSelected ? Colors.green[700]! : Colors.green[300]!),
             ),
-          ),
-        }).toList(),
-      ),
+          },
+        ).toList(),
+      ],
     );
+  }
+
+  // Actions
+
+  void _snack(String message, {bool error = false}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: error ? Colors.red[700] : Colors.green[700],
+        ),
+      );
+  }
+
+  void _snackWithSettings(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: Colors.red[700],
+          action: SnackBarAction(
+            label: 'Settings',
+            textColor: Colors.white,
+            onPressed: openAppSettings,
+          ),
+        ),
+      );
   }
 }
