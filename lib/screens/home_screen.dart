@@ -4,7 +4,7 @@ import '../services/farming_tips_service.dart';
 import '../services/field_context_service.dart';
 import '../services/market_price_service.dart';
 import '../theme/app_theme.dart';
-import 'farming_tips_screen.dart';
+import 'farming_tips_screen.dart'; // provides showFarmingTipDetail
 import 'market_price_screen.dart';
 import 'plant_diagnosis_screen.dart';
 
@@ -45,13 +45,11 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     return AppTheme.wrap(
       // Back button goes to Home first, then closes the app.
-      WillPopScope(
-        onWillPop: () async {
-          if (_index != 0) {
-            _go(0);
-            return false;
-          }
-          return true;
+      PopScope(
+        canPop: _index == 0,
+        onPopInvokedWithResult: (didPop, _) {
+          if (didPop) return;
+          _go(0);
         },
         child: Scaffold(
           body: IndexedStack(
@@ -64,7 +62,8 @@ class _HomeScreenState extends State<HomeScreen> {
             destinations: const [
               NavigationDestination(
                 icon: Icon(Icons.home_outlined),
-                selectedIcon: Icon(Icons.home_rounded, color: AppColors.primary),
+                selectedIcon:
+                    Icon(Icons.home_rounded, color: AppColors.primary),
                 label: 'Home',
               ),
               NavigationDestination(
@@ -93,10 +92,26 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 }
 
+// ───────────────────────── Coming soon items ─────────────────────────
+
+class _SoonItem {
+  final IconData icon;
+  final String label;
+  const _SoonItem(this.icon, this.label);
+}
+
+const List<_SoonItem> _comingSoonItems = [
+  _SoonItem(Icons.water_drop_outlined, 'Irrigation'),
+  _SoonItem(Icons.science_outlined, 'Soil health'),
+  _SoonItem(Icons.bug_report_outlined, 'Pest control'),
+  _SoonItem(Icons.agriculture_outlined, 'Crop advisory'),
+];
+
 // ───────────────────────── Home tab ─────────────────────────
 
 class _HomeTab extends StatefulWidget {
   final ValueChanged<int> onNavigate;
+
   const _HomeTab({Key? key, required this.onNavigate}) : super(key: key);
 
   @override
@@ -121,6 +136,7 @@ class _HomeTabState extends State<_HomeTab> {
   @override
   void initState() {
     super.initState();
+
     List<FarmingTip> tips = [];
     try {
       tips = FarmingTipsService.getAllTips().take(6).toList();
@@ -138,6 +154,7 @@ class _HomeTabState extends State<_HomeTab> {
       _locationLoading = true;
       _locationError = null;
     });
+
     try {
       final loc = await LocationService.getCurrentLocation();
       if (!mounted) return;
@@ -164,6 +181,7 @@ class _HomeTabState extends State<_HomeTab> {
 
   Future<void> _loadPrices({String? state}) async {
     final id = ++_priceRequestId;
+
     if (state == null) {
       setState(() {
         _pricesLoading = true;
@@ -176,6 +194,7 @@ class _HomeTabState extends State<_HomeTab> {
         state: state,
         searchQuery: null,
       );
+
       // No data for this state: fall back to all-India prices.
       if (prices.isEmpty && state != null) {
         prices = await MarketPriceService.getMarketPrices(
@@ -183,6 +202,7 @@ class _HomeTabState extends State<_HomeTab> {
           searchQuery: null,
         );
       }
+
       if (!mounted || id != _priceRequestId) return; // a newer request won
       setState(() {
         _prices = prices.take(5).toList();
@@ -205,6 +225,7 @@ class _HomeTabState extends State<_HomeTab> {
   Future<void> _fixLocation() async {
     final err = _locationError;
     if (err == null) return;
+
     if (err.opensSettings) {
       await LocationService.openFixSettings(err.issue);
       await Future.delayed(const Duration(seconds: 1));
@@ -238,7 +259,7 @@ class _HomeTabState extends State<_HomeTab> {
                         icon: Icons.storefront_rounded,
                         color: AppColors.gold,
                         title: 'Market prices',
-                        subtitle: 'Today\'s mandi rates',
+                        subtitle: "Today's mandi rates",
                         onTap: () => widget.onNavigate(2),
                       ),
                     ),
@@ -316,8 +337,11 @@ class _HomeTabState extends State<_HomeTab> {
                       color: Colors.white,
                       shape: BoxShape.circle,
                     ),
-                    child: const Icon(Icons.agriculture_rounded,
-                        color: AppColors.primary, size: 22),
+                    child: const Icon(
+                      Icons.agriculture_rounded,
+                      color: AppColors.primary,
+                      size: 22,
+                    ),
                   ),
                   const SizedBox(width: 12),
                   const Text(
@@ -353,13 +377,20 @@ class _HomeTabState extends State<_HomeTab> {
 
   Widget _buildLocationLine() {
     if (_locationLoading && _location == null) {
-      return Text('Finding your field…',
-          style: TextStyle(color: Colors.white.withOpacity(0.75), fontSize: 15));
+      return Text(
+        'Finding your field…',
+        style: TextStyle(
+          color: Colors.white.withOpacity(0.75),
+          fontSize: 15,
+        ),
+      );
     }
+
     if (_location != null) {
       return Row(
         children: [
-          const Icon(Icons.location_on_rounded, color: AppColors.gold, size: 18),
+          const Icon(Icons.location_on_rounded,
+              color: AppColors.gold, size: 18),
           const SizedBox(width: 4),
           Expanded(
             child: Text(
@@ -367,14 +398,22 @@ class _HomeTabState extends State<_HomeTab> {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                  color: Colors.white.withOpacity(0.85), fontSize: 15),
+                color: Colors.white.withOpacity(0.85),
+                fontSize: 15,
+              ),
             ),
           ),
         ],
       );
     }
-    return Text('Location is off',
-        style: TextStyle(color: Colors.white.withOpacity(0.75), fontSize: 15));
+
+    return Text(
+      'Location is off',
+      style: TextStyle(
+        color: Colors.white.withOpacity(0.75),
+        fontSize: 15,
+      ),
+    );
   }
 
   Widget _buildWeatherPanel() {
@@ -396,7 +435,10 @@ class _HomeTabState extends State<_HomeTab> {
               child: Text(
                 _locationError!.message,
                 style: const TextStyle(
-                    color: Colors.white, fontSize: 14, height: 1.35),
+                  color: Colors.white,
+                  fontSize: 14,
+                  height: 1.35,
+                ),
               ),
             ),
             const SizedBox(width: 8),
@@ -423,14 +465,19 @@ class _HomeTabState extends State<_HomeTab> {
           width: 24,
           height: 24,
           child: CircularProgressIndicator(
-              strokeWidth: 2.5, color: AppColors.gold),
+            strokeWidth: 2.5,
+            color: AppColors.gold,
+          ),
         ),
       );
     }
 
-    final advice = WeatherService.buildAdvisories(w, fungal: false).first;
-    late final Color adviceColor;
-    late final IconData adviceIcon;
+    final advices = WeatherService.buildAdvisories(w, fungal: false);
+    if (advices.isEmpty) return const SizedBox.shrink();
+    final advice = advices.first;
+
+    Color adviceColor = const Color(0xFF7CD67F);
+    IconData adviceIcon = Icons.check_circle_rounded;
     switch (advice.level) {
       case AdvisoryLevel.good:
         adviceColor = const Color(0xFF7CD67F);
@@ -467,9 +514,12 @@ class _HomeTabState extends State<_HomeTab> {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    _stat(Icons.water_drop_outlined, '${w.humidity}%', 'Humidity'),
-                    _stat(Icons.umbrella_outlined, '${w.rainChance}%', 'Rain today'),
-                    _stat(Icons.air_rounded, '${w.windKmh.round()}', 'km/h wind'),
+                    _stat(Icons.water_drop_outlined, '${w.humidity}%',
+                        'Humidity'),
+                    _stat(Icons.umbrella_outlined, '${w.rainChance}%',
+                        'Rain today'),
+                    _stat(Icons.air_rounded, '${w.windKmh.round()}',
+                        'km/h wind'),
                   ],
                 ),
               ),
@@ -510,12 +560,21 @@ class _HomeTabState extends State<_HomeTab> {
       children: [
         Icon(icon, size: 20, color: Colors.white.withOpacity(0.8)),
         const SizedBox(height: 4),
-        Text(value,
-            style: const TextStyle(
-                color: Colors.white, fontWeight: FontWeight.w800, fontSize: 15)),
-        Text(label,
-            style: TextStyle(
-                color: Colors.white.withOpacity(0.65), fontSize: 11.5)),
+        Text(
+          value,
+          style: const TextStyle(
+            color: Colors.white,
+            fontWeight: FontWeight.w800,
+            fontSize: 15,
+          ),
+        ),
+        Text(
+          label,
+          style: TextStyle(
+            color: Colors.white.withOpacity(0.65),
+            fontSize: 11.5,
+          ),
+        ),
       ],
     );
   }
@@ -563,9 +622,12 @@ class _HomeTabState extends State<_HomeTab> {
                         backgroundColor: AppColors.primary,
                         minimumSize: const Size(0, 50),
                         textStyle: const TextStyle(
-                            fontSize: 16, fontWeight: FontWeight.w800),
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                        ),
                         shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14)),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
                       ),
                     ),
                   ],
@@ -579,8 +641,11 @@ class _HomeTabState extends State<_HomeTab> {
                   color: Colors.white,
                   shape: BoxShape.circle,
                 ),
-                child: const Icon(Icons.eco_rounded,
-                    size: 46, color: AppColors.primary),
+                child: const Icon(
+                  Icons.eco_rounded,
+                  size: 46,
+                  color: AppColors.primary,
+                ),
               ),
             ],
           ),
@@ -609,16 +674,16 @@ class _HomeTabState extends State<_HomeTab> {
       return AppCard(
         onTap: () => _loadPrices(),
         child: Row(
-          children: [
-            const Icon(Icons.wifi_off_rounded, color: AppColors.muted),
-            const SizedBox(width: 12),
-            const Expanded(
+          children: const [
+            Icon(Icons.wifi_off_rounded, color: AppColors.muted),
+            SizedBox(width: 12),
+            Expanded(
               child: Text(
                 'Prices did not load. Tap to try again.',
                 style: TextStyle(color: AppColors.ink, fontSize: 14.5),
               ),
             ),
-            const Icon(Icons.refresh_rounded, color: AppColors.primary),
+            Icon(Icons.refresh_rounded, color: AppColors.primary),
           ],
         ),
       );
@@ -660,9 +725,10 @@ class _HomeTabState extends State<_HomeTab> {
               child: Text(
                 p.commodity.isEmpty ? '?' : p.commodity[0].toUpperCase(),
                 style: const TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w800,
-                    color: AppColors.dark),
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.dark,
+                ),
               ),
             ),
             const SizedBox(width: 14),
@@ -670,32 +736,46 @@ class _HomeTabState extends State<_HomeTab> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(p.commodity,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w800,
-                          color: AppColors.ink)),
-                  Text(place,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                          fontSize: 12.5, color: AppColors.muted)),
+                  Text(
+                    p.commodity,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.ink,
+                    ),
+                  ),
+                  Text(
+                    place,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      color: AppColors.muted,
+                    ),
+                  ),
                 ],
               ),
             ),
             Column(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                Text(p.formattedModalPrice,
-                    style: const TextStyle(
-                        fontSize: 16.5,
-                        fontWeight: FontWeight.w800,
-                        color: AppColors.primary)),
-                Text(p.unit,
-                    style: const TextStyle(
-                        fontSize: 11.5, color: AppColors.muted)),
+                Text(
+                  p.formattedModalPrice,
+                  style: const TextStyle(
+                    fontSize: 16.5,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.primary,
+                  ),
+                ),
+                Text(
+                  p.unit,
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    color: AppColors.muted,
+                  ),
+                ),
               ],
             ),
           ],
@@ -770,13 +850,6 @@ class _HomeTabState extends State<_HomeTab> {
   // ── Features that are not built yet ──
 
   Widget _buildComingSoon() {
-    const items = [
-      (Icons.water_drop_outlined, 'Irrigation'),
-      (Icons.science_outlined, 'Soil health'),
-      (Icons.bug_report_outlined, 'Pest control'),
-      (Icons.agriculture_outlined, 'Crop advisory'),
-    ];
-
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -793,14 +866,20 @@ class _HomeTabState extends State<_HomeTab> {
           spacing: 8,
           runSpacing: 8,
           children: [
-            for (final it in items)
-              MetaPill(text: it.$2, icon: it.$1, color: AppColors.muted),
+            for (final item in _comingSoonItems)
+              MetaPill(
+                text: item.label,
+                icon: item.icon,
+                color: AppColors.muted,
+              ),
           ],
         ),
       ],
     );
   }
 }
+
+// ───────────────────────── Shortcut card ─────────────────────────
 
 class _ShortcutCard extends StatelessWidget {
   final IconData icon;
@@ -836,14 +915,22 @@ class _ShortcutCard extends StatelessWidget {
             child: Icon(icon, color: color, size: 24),
           ),
           const SizedBox(height: 12),
-          Text(title,
-              style: const TextStyle(
-                  fontSize: 15.5,
-                  fontWeight: FontWeight.w800,
-                  color: AppColors.ink)),
+          Text(
+            title,
+            style: const TextStyle(
+              fontSize: 15.5,
+              fontWeight: FontWeight.w800,
+              color: AppColors.ink,
+            ),
+          ),
           const SizedBox(height: 2),
-          Text(subtitle,
-              style: const TextStyle(fontSize: 12.5, color: AppColors.muted)),
+          Text(
+            subtitle,
+            style: const TextStyle(
+              fontSize: 12.5,
+              color: AppColors.muted,
+            ),
+          ),
         ],
       ),
     );

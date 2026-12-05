@@ -1,7 +1,12 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:permission_handler/permission_handler.dart';
+
 import '../services/farming_tips_service.dart';
+import '../services/gemini_plant_service.dart';
+import '../services/field_context_service.dart';
 
 class FarmingTipsScreen extends StatefulWidget {
   const FarmingTipsScreen({Key? key}) : super(key: key);
@@ -11,10 +16,21 @@ class FarmingTipsScreen extends StatefulWidget {
 }
 
 class _FarmingTipsScreenState extends State<FarmingTipsScreen> {
+  final ImagePicker _picker = ImagePicker();
+
+  File? _imageFile;
+  DiagnosisResult? _result;
+  bool _isDiagnosing = false;
+  bool _saved = false;
+  int _treatmentTab = 0;
+
+  FarmLocation? _location;
+  FieldWeather? _weather;
+  LocationException? _locationError;
+  bool _isLoading = true;
+
   List<FarmingTip> _allTips = [];
   List<FarmingTip> _filteredTips = [];
-  bool _isLoading = true;
-  String? _errorMessage;
 
   final TextEditingController _searchController = TextEditingController();
   Timer? _debounce;
@@ -28,19 +44,23 @@ class _FarmingTipsScreenState extends State<FarmingTipsScreen> {
   List<String> _seasons = ['All'];
 
   @override
+  bool get wantKeepAlive => true;
+
+  @override
   void initState() {
     super.initState();
-    _load();
+    _loadTips();
+    _loadLocation();
   }
 
   @override
   void dispose() {
     _debounce?.cancel();
-    _searchController.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
-  void _load() {
+  void _loadTips() {
     try {
       final tips = FarmingTipsService.getAllTips();
       final seasons = tips.map((t) => t.season).toSet().toList()..sort();
@@ -54,7 +74,7 @@ class _FarmingTipsScreenState extends State<FarmingTipsScreen> {
       _applyFilters();
     } catch (e) {
       setState(() {
-        _errorMessage = 'Could not load the tips. Please try again.';
+        _errorMessage = 'Could not load tips. Please try again.';
         _isLoading = false;
       });
     }
@@ -166,15 +186,25 @@ class _FarmingTipsScreenState extends State<FarmingTipsScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 16),
               children: [
                 for (final c in _categories)
-                  _CategoryChip(
-                    label: c,
-                    selected: c == _selectedCategory,
-                    onTap: () {
-                      setState(() {
-                        _selectedCategory = c;
-                        _applyFilters();
-                      });
-                    },
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: ChoiceChip(
+                      label: Text(c),
+                      selected: c == _selectedCategory,
+                      onSelected: (_) {
+                        setState(() {
+                          _selectedCategory = c;
+                          _applyFilters();
+                        });
+                      },
+                      backgroundColor: Colors.green[50],
+                      selectedColor: Colors.green[100],
+                      labelStyle: TextStyle(
+                        color: c == _selectedCategory ? Colors.green[800] : Colors.green[600],
+                        fontWeight: c == _selectedCategory ? FontWeight.bold : FontWeight.normal,
+                      ),
+                      side: BorderSide(color: c == _selectedCategory ? Colors.green[700]! : Colors.green[300]!),
+                    ),
                   ),
                 ],
               ),
@@ -206,7 +236,7 @@ class _FarmingTipsScreenState extends State<FarmingTipsScreen> {
             ),
             Expanded(child: _buildBody()),
           ],
-        ),
+        ],
       ),
     );
   }
@@ -223,15 +253,23 @@ class _FarmingTipsScreenState extends State<FarmingTipsScreen> {
           children: [
             const Icon(Icons.cloud_off_rounded, size: 64, color: Colors.red),
             const SizedBox(height: 16),
-            Text('Tips did not load',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.red[700])),
+            Text(
+              'Tips did not load',
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.bold,
+                color: Colors.red[700],
+              ),
+            ),
             const SizedBox(height: 8),
-            Text(_errorMessage!,
-                style: TextStyle(color: Colors.red[600]),
-                textAlign: TextAlign.center),
+            Text(
+              _errorMessage!,
+              style: TextStyle(color: Colors.red[600]),
+              textAlign: TextAlign.center,
+            ),
             const SizedBox(height: 24),
             ElevatedButton(
-              onPressed: _load,
+              onPressed: _loadTips,
               style: ElevatedButton.styleFrom(
                 backgroundColor: Colors.green[700],
                 foregroundColor: Colors.white,
@@ -250,11 +288,15 @@ class _FarmingTipsScreenState extends State<FarmingTipsScreen> {
           children: [
             const Icon(Icons.search_off_rounded, size: 64, color: Colors.green),
             const SizedBox(height: 16),
-            Text('No tips found',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.green[700])),
+            Text(
+              'No tips found',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.green[700]),
+            ),
             const SizedBox(height: 8),
-            Text('Try a different word or remove some filters.',
-                style: TextStyle(color: Colors.green[600])),
+            Text(
+              'Try a different word or remove some filters.',
+              style: TextStyle(color: Colors.green[600]),
+            ),
             const SizedBox(height: 24),
             ElevatedButton(
               onPressed: _clearAll,
@@ -271,7 +313,7 @@ class _FarmingTipsScreenState extends State<FarmingTipsScreen> {
 
     return RefreshIndicator(
       color: Colors.green[700],
-      onRefresh: () async => _load(),
+      onRefresh: () async => _loadTips(),
       child: ListView.separated(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
         itemCount: _filteredTips.length,
@@ -304,7 +346,11 @@ class _FarmingTipsScreenState extends State<FarmingTipsScreen> {
                 children: [
                   const Expanded(
                     child: Text('Filter tips',
-                        style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: Colors.green[900])),
+                        style: TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.green[900],
+                        )),
                   ),
                   TextButton(
                     onPressed: () => setSheet(() {
@@ -360,8 +406,10 @@ class _FarmingTipsScreenState extends State<FarmingTipsScreen> {
                         borderRadius: BorderRadius.circular(14),
                       ),
                     ),
-                    child: const Text('Show tips',
-                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+                    child: const Text(
+                      'Show tips',
+                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                    ),
                   ),
                 ),
               ),
@@ -473,16 +521,25 @@ class _FarmingTipsScreenState extends State<FarmingTipsScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(tip.title,
-                        style: const TextStyle(fontSize: 21, height: 1.2, fontWeight: FontWeight.w800, color: Colors.green[900])),
+                    Text(
+                      tip.title,
+                      style: const TextStyle(
+                        fontSize: 21,
+                        height: 1.2,
+                        fontWeight: FontWeight.w800,
+                        color: Colors.green[900],
+                      ),
+                    ),
                     const SizedBox(height: 4),
-                    Text('${tip.category}  •  ${tip.subcategory}',
-                        style: const TextStyle(fontSize: 13.5, color: Colors.green[700])),
+                    Text(
+                      '${tip.category}  •  ${tip.subcategory}',
+                      style: const TextStyle(fontSize: 13.5, color: Colors.green[700]),
+                    ),
                   ],
                 ),
               ),
             ],
-          ),
+          ],
           const SizedBox(height: 16),
           Wrap(
             spacing: 8,
@@ -496,10 +553,18 @@ class _FarmingTipsScreenState extends State<FarmingTipsScreen> {
           const SizedBox(height: 22),
           Container(
             padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(color: Colors.green[50], borderRadius: BorderRadius.circular(18)),
+            decoration: BoxDecoration(
+              color: Colors.green[50],
+              borderRadius: BorderRadius.circular(18),
+            ),
             child: Text(
               tip.description,
-              style: const TextStyle(fontSize: 15.5, height: 1.5, color: Colors.green[800], fontWeight: FontWeight.w500),
+              style: const TextStyle(
+                fontSize: 15.5,
+                height: 1.5,
+                color: Colors.green[800],
+                fontWeight: FontWeight.w500,
+              ),
             ),
           ),
           const SizedBox(height: 24),
@@ -551,9 +616,16 @@ class _FarmingTipsScreenState extends State<FarmingTipsScreen> {
             width: 28,
             height: 28,
             alignment: Alignment.center,
-            decoration: const BoxDecoration(color: Colors.green, shape: BoxShape.circle),
+            decoration: const BoxDecoration(
+              color: Colors.green,
+              shape: BoxShape.circle,
+            ),
             child: Text(numbered.group(1)!,
-                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 13)),
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w800,
+                  fontSize: 13,
+                )),
           ),
           text: _clean(numbered.group(2)!),
         ));
@@ -583,7 +655,10 @@ class _FarmingTipsScreenState extends State<FarmingTipsScreen> {
       }
     }
 
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: children);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: children,
+    );
   }
 
   Widget _row({required Widget leading, required String text}) {
@@ -595,8 +670,10 @@ class _FarmingTipsScreenState extends State<FarmingTipsScreen> {
           leading,
           const SizedBox(width: 12),
           Expanded(
-            child: Text(text,
-                style: const TextStyle(fontSize: 15, height: 1.5, color: Colors.green[800])),
+            child: Text(
+              text,
+              style: const TextStyle(fontSize: 15, height: 1.5, color: Colors.green[800]),
+            ),
           ),
         ],
       ),
@@ -612,8 +689,13 @@ class _FarmingTipsScreenState extends State<FarmingTipsScreen> {
         border: Border.all(color: color.withOpacity(0.45)),
       ),
       child: Text(text,
-          style: const TextStyle(color: Colors.green[800], fontWeight: FontWeight.w800, fontSize: 13)),
-    );
+          style: const TextStyle(
+            color: Colors.green[800],
+            fontWeight: FontWeight.w800,
+            fontSize: 13,
+          ),
+        ),
+      );
   }
 
   Widget _CategoryChip({required String label, required bool selected, required VoidCallback onTap}) {
@@ -648,8 +730,10 @@ class _FarmingTipsScreenState extends State<FarmingTipsScreen> {
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-          child: Text(title,
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.green[900])),
+          child: Text(
+            title,
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.green[900]),
+          ),
         ),
         Wrap(
           spacing: 8,
@@ -674,8 +758,6 @@ class _FarmingTipsScreenState extends State<FarmingTipsScreen> {
       ],
     );
   }
-
-  // Actions
 
   void _snack(String message, {bool error = false}) {
     if (!mounted) return;
@@ -706,5 +788,337 @@ class _FarmingTipsScreenState extends State<FarmingTipsScreen> {
           ),
         ),
       );
+  }
+
+  Future<void> _pickImage(ImageSource source) async {
+    try {
+      if (source == ImageSource.camera) {
+        final status = await Permission.camera.request();
+        if (status.isPermanentlyDenied) {
+          _snackWithSettings('Camera is blocked. Allow it in app settings to take photos.');
+          return;
+        }
+        if (!status.isGranted) {
+          _snack('Camera permission is needed to take a photo.', error: true);
+          return;
+        }
+      }
+
+      final XFile? photo = await _picker.pickImage(
+        source: source,
+        maxWidth: 1024,
+        maxHeight: 1024,
+        imageQuality: 80,
+      );
+      if (photo == null || !mounted) return;
+
+      setState(() {
+        _imageFile = File(photo.path);
+        _result = null;
+        _saved = false;
+        _treatmentTab = 0;
+      });
+    } catch (e) {
+      _snack('Could not open the photo. Please try again.', error: true);
+    }
+  }
+
+  void _clearImage() {
+    setState(() {
+      _imageFile = null;
+      _result = null;
+      _saved = false;
+    });
+  }
+
+  Future<void> _diagnosePlant() async {
+    if (_imageFile == null || _isDiagnosing) return;
+
+    setState(() {
+      _isDiagnosing = true;
+      _stepIndex = 0;
+    });
+    _stepTimer?.cancel();
+    _stepTimer = Timer.periodic(const Duration(milliseconds: 1800), (_) {
+      if (!mounted) return;
+      setState(() => _stepIndex = (_stepIndex + 1) % _steps.length);
+    });
+
+    try {
+      final result = await GeminiPlantService.diagnosePlant(_imageFile!);
+      if (!mounted) return;
+      setState(() {
+        _result = result;
+        _saved = false;
+        _treatmentTab = 0;
+      });
+
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final ctx = _resultKey.currentContext;
+        if (ctx != null) {
+          Scrollable.ensureVisible(
+            ctx,
+            duration: const Duration(milliseconds: 450),
+            curve: Curves.easeOutCubic,
+            alignment: 0.0,
+          );
+        }
+      });
+    } catch (e) {
+      _snack('Could not check the plant. Check your internet and try again.',
+          error: true);
+    } finally {
+      _stepTimer?.cancel();
+      if (mounted) setState(() => _isDiagnosing = false);
+    }
+  }
+
+  Future<void> _saveDiagnosis() async {
+    if (_imageFile == null || _result == null) return;
+    try {
+      await GeminiPlantService.saveDiagnosis(_result!, _imageFile!);
+      if (!mounted) return;
+      setState(() => _saved = true);
+      _snack('Saved. You can find it under past diagnoses.');
+    } catch (e) {
+      _snack('Could not save. Please try again.', error: true);
+    }
+  }
+
+  Future<void> _viewHistory() async {
+    final history = await GeminiPlantService.getDiagnosisHistory();
+    if (!mounted) return;
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (context) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.7,
+        minChildSize: 0.4,
+        maxChildSize: 0.95,
+        builder: (context, controller) => Column(
+          children: [
+            const SizedBox(height: 10),
+            Container(
+              width: 40,
+              height: 4,
+              decoration: BoxDecoration(
+                color: Colors.green[200],
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 14, 8, 8),
+              child: Row(
+                children: [
+                  const Expanded(
+                    child: Text('Past diagnoses',
+                        style: TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.green[900],
+                        )),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close_rounded),
+                    onPressed: () => Navigator.pop(context),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: history.isEmpty
+                  ? _emptyHistory()
+                  : ListView.separated(
+                      controller: controller,
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                      itemCount: history.length,
+                      separatorBuilder: (_, __) => const SizedBox(height: 10),
+                      itemBuilder: (_, i) => _historyTile(history[i]),
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _emptyHistory() {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: const [
+            Icon(Icons.history_rounded, size: 64, color: Colors.green),
+            SizedBox(height: 12),
+            Text('Nothing saved yet',
+                style: TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800,
+                  color: Colors.green[900],
+                )),
+            SizedBox(height: 6),
+            Text(
+              'After a check, tap Save result and it will show up here.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Colors.green[600], fontSize: 14, height: 1.4),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _historyTile(Map<String, dynamic> item) {
+    final disease = item['disease'] as Map<String, dynamic>?;
+    final title = _clean((disease?['name'] ?? item['commonName'] ?? 'Unknown').toString());
+    final crop = disease?['crop']?.toString();
+    final severity = disease?['severity']?.toString();
+    final imagePath = item['imagePath']?.toString();
+    final location = (item['location'] is Map)
+        ? (item['location']['label'] ?? '').toString()
+        : '';
+    final isReal = item['isRealData'] == true;
+    final confidence = (item['confidence'] as num?)?.round();
+
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: _cardDecoration(),
+      child: Row(
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: (imagePath != null && File(imagePath).existsSync())
+                ? Image.file(File(imagePath),
+                    width: 72, height: 72, fit: BoxFit.cover)
+                : Container(
+                    width: 72,
+                    height: 72,
+                    color: Colors.green[50],
+                    child: const Icon(Icons.eco_rounded, color: Colors.green),
+                  ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                      color: Colors.green[900],
+                    ),
+                  ),
+                const SizedBox(height: 2),
+                Text(
+                  [
+                    if (crop != null) crop,
+                    if (confidence != null) '$confidence% sure',
+                  ].join('  •  '),
+                  style: const TextStyle(fontSize: 13, color: Colors.green[700]),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  [
+                    _formatDate(item['date']?.toString()),
+                    if (location.isNotEmpty) location,
+                  ].join('  •  '),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 12.5, color: Colors.green[700]),
+                ),
+              ],
+            ),
+          ),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              if (severity != null)
+                _pill(_severityText(severity), _severityColor(severity)),
+              if (!isReal) ...[
+                const SizedBox(height: 6),
+                const Text('Demo',
+                    style: TextStyle(
+                        color: Colors.orange,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 12),
+                  ),
+              ],
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _formatDate(String? iso) {
+    final d = DateTime.tryParse(iso ?? '')?.toLocal();
+    if (d == null) return '';
+    const months = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
+    ];
+    final h12 = d.hour % 12 == 0 ? 12 : d.hour % 12;
+    final mm = d.minute.toString().padLeft(2, '0');
+    final ampm = d.hour >= 12 ? 'PM' : 'AM';
+    return '${d.day} ${months[d.month - 1]}, $h12:$mm $ampm';
+  }
+
+  Widget _pill(String text, Color color) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        color: color,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Text(text,
+          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 13)),
+    );
+  }
+
+  BoxDecoration _cardDecoration() => BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Colors.green[100]!),
+      );
+
+  Color _severityColor(String severity) {
+    switch (severity.toLowerCase()) {
+      case 'high':
+        return Colors.red[700]!;
+      case 'medium':
+        return Colors.amber[700]!;
+      default:
+        return Colors.green[700]!;
+    }
+  }
+
+  String _severityText(String severity) {
+    switch (severity.toLowerCase()) {
+      case 'high':
+        return 'High';
+      case 'medium':
+        return 'Medium';
+      default:
+        return 'Low';
+    }
+  }
+
+  String _clean(String s) {
+    return s
+        .replaceAll(RegExp(r'\*{1,3}|_{2,}|`+'), '')
+        .replaceAll(RegExp(r'^\s*#{1,6}\s*', multiLine: true), '')
+        .replaceAll(RegExp(r'^\s*[-•]\s+', multiLine: true), '')
+        .replaceAll(RegExp(r'[ \t]{2,}'), ' ')
+        .trim();
   }
 }
