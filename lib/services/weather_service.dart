@@ -1,110 +1,130 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
-import 'package:geolocator/geolocator.dart';
-import 'package:geocoding/geocoding.dart';
 
+/// Free weather data from Open-Meteo (no API key required)
 class WeatherService {
-  static const String _baseUrl = 'https://api.openweathermap.org/data/2.5/weather';
-  // Your OpenWeatherMap API key
-  static const String _apiKey = 'd6819a246624f56dd4593c596fbba36d';
-
-  // Get current position
-  static Future<Position> _getCurrentLocation() async {
-    bool serviceEnabled;
-    LocationPermission permission;
-
-    // Test if location services are enabled.
-    serviceEnabled = await Geolocator.isLocationServiceEnabled();
-    if (!serviceEnabled) {
-      throw Exception('Location services are disabled.');
-    }
-
-    permission = await Geolocator.checkPermission();
-    if (permission == LocationPermission.denied) {
-      permission = await Geolocator.requestPermission();
-      if (permission == LocationPermission.denied) {
-        throw Exception('Location permissions are denied');
-      }
-    }
-
-    if (permission == LocationPermission.deniedForever) {
-      throw Exception('Location permissions are permanently denied, we cannot request permissions.');
-    }
-
-    // When we reach here, permissions are granted and we can continue accessing the position of the device.
-    return await Geolocator.getCurrentPosition();
-  }
-
-  // Get city name from coordinates
-  static Future<String> _getCityName(Position position) async {
+  static Future<Map<String, dynamic>> fetch({
+    required double lat,
+    required double lng,
+  }) async {
     try {
-      List<Placemark> placemarks = await placemarkFromCoordinates(
-          position.latitude, position.longitude);
-      if (placemarks.isNotEmpty) {
-        return placemarks.first.locality ?? 'Unknown';
+      final res = await http.get(
+        Uri.parse(
+          'https://api.open-meteo.com/v1/forecast'
+          '?latitude=$lat&longitude=$lng'
+          '&current=temperature_2m,relative_humidity_2m,precipitation,wind_speed_10m'
+          '&daily=precipitation_probability_max'
+          '&forecast_days=1&timezone=auto',
+        ),
+      ).timeout(const Duration(seconds: 15));
+
+      if (res.statusCode != 200) {
+        return null;
       }
-    } catch (e) {
-      // Fallback if geocoding fails
-      return 'Unknown';
-    }
-    return 'Unknown';
-  }
 
-  // Fetch weather data
-  static Future<Map<String, dynamic>> getWeatherData() async {
-    try {
-      Position position = await _getCurrentLocation();
-      String cityName = await _getCityName(position);
+      final data = jsonDecode(res.body) as Map<String, dynamic>;
+      final cur = data['current'] as Map<String, dynamic>;
+      final daily = data['daily'] as Map<String, dynamic>?;
+      final chances = daily?['precipitation_probability_max'] as List?;
 
-      final response = await http.get(Uri.parse(
-          '$_baseUrl?lat=${position.latitude}&lon=${position.longitude}&appid=$_apiKey&units=metric'))
-          .timeout(const Duration(seconds: 15));
-
-      if (response.statusCode == 200) {
-        Map<String, dynamic> data = json.decode(response.body);
-        data['city_name'] = cityName;
-        data['is_real_data'] = true;
-        return data;
-      } else if (response.statusCode == 401) {
-        throw Exception('Invalid API key');
-      } else if (response.statusCode == 429) {
-        throw Exception('API rate limit exceeded');
-      } else {
-        throw Exception('API error: ${response.statusCode}');
-      }
-    } catch (e) {
-      throw Exception('Weather API failed: $e');
+      return {
+        'temp': (cur['temperature_2m'] as num).toDouble(),
+        'humidity': (cur['relative_humidity_2m'] as num).round(),
+        'windKmh': (cur['wind_speed_10m'] as num).toDouble(),
+        'precipitationMm': (cur['precipitation'] as num?)?.toDouble() ?? 0,
+        'rainChance': (chances != null && chances.isNotEmpty && chances.first != null)
+            ? (chances.first as num).round()
+            : 0,
+      };
+    } catch (_) {
+      return null;
     }
   }
 
-  // Format temperature
-  static String formatTemperature(double temp) {
-    return '${temp.round()}°C';
-  }
+  /// Weather-based farming advisory.
+  static List<Map<String, dynamic>> buildAdvisories(
+    Map<String, dynamic> w, {
+    required bool fungal,
+  }) {
+    final list = <Map<String, dynamic>>[];
 
-  // Format humidity
-  static String formatHumidity(int humidity) {
-    return '$humidity%';
-  }
-
-  // Get weather icon URL
-  static String getWeatherIconUrl(String iconCode) {
-    return 'https://openweathermap.org/img/wn/$iconCode@2x.png';
-  }
-
-  // Get weather condition text
-  static String getWeatherCondition(Map<String, dynamic> weatherData) {
-    if (weatherData['weather'] != null && weatherData['weather'].isNotEmpty) {
-      return weatherData['weather'][0]['main'];
+    if (w['rainChance'] >= 60 || w['precipitationMm'] > 0.5) {
+      list.add({
+        'level': 'bad',
+        'title': 'Do not spray today',
+        'message': 'Rain is likely (${w['rainChance']}% chance). Rain washes the spray off '
+            'the leaves and wastes money. Spray on the next dry day.',
+      );
+    } else if (w['windKmh'] >= 20) {
+      list.add(FieldAdvisory.bad(
+        'Too windy to spray',
+        'Wind is ${w['windKmh'].round()} km/h and the spray will drift away. '
+            'Try early morning when the air is calm.',
+      ).toMap());
+    } else if (w['temp'] >= 35) {
+      list.add(FieldAdvisory.caution(
+        'Spray early morning or evening',
+        'It is ${w['temp'].round()}°C. Spraying in midday heat can burn '
+            'leaves and the spray dries too fast.',
+      ).toMap());
+    } else {
+      list.add(FieldAdvisory.good(
+        'Good weather for spraying',
+        'Dry and calm. Early morning or late afternoon is best.',
+      ).toMap());
     }
-    return 'Unknown';
-  }
 
-  // Get weather description
-  static String getWeatherDescription(Map<String, dynamic> weatherData) {
-    if (weatherData['weather'] != null && weatherData['weather'].isNotEmpty) {
-      return weatherData['weather'][0]['description'];
+    if (fungal && (w['humidity'] >= 80 || w['rainChance'] >= 50)) {
+      list.add(FieldAdvisory.caution(
+        'Disease can spread fast now',
+        'Humidity is ${w['humidity']}%. Wet, humid weather helps fungus spread. '
+            'Check nearby plants and start treatment within 1 to 2 days.',
+      ).toMap());
     }
-    return 'Unknown';
+
+    return list;
+  }
+}
+
+class FieldWeather {
+  final double temp;
+  final int humidity;
+  final double windKmh;
+  final double precipitationMm;
+  final int rainChance;
+
+  const FieldWeather({
+    required this.temp,
+    required this.humidity,
+    required this.windKmh,
+    required this.precipitationMm,
+    required this.rainChance,
+  });
+
+  Map<String, dynamic> toMap() {
+    return {
+      'temp': temp,
+      'humidity': humidity,
+      'windKmh': windKmh,
+      'precipitationMm': precipitationMm,
+      'rainChance': rainChance,
+    };
+  }
+}
+
+enum AdvisoryLevel { good, caution, bad }
+
+class FieldAdvisory {
+  final AdvisoryLevel level;
+  final String title;
+  final String message;
+  const FieldAdvisory(this.level, this.title, this.message);
+
+  Map<String, dynamic> toMap() {
+    return {
+      'level': level.name,
+      'title': title,
+      'message': message,
+    };
   }
 }
