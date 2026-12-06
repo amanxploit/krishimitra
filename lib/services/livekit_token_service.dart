@@ -21,7 +21,7 @@ class CallException implements Exception {
 /// secret inside the app.
 class LiveKitTokenService {
   /// Change this to your deployed token server.
-  static const String endpoint = 'https://your-server.example.com/token';
+  static const String endpoint = 'http://192.168.0.108:8000/token';
 
   static Future<CallCredentials> fetch({
     required String identity,
