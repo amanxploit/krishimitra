@@ -21,6 +21,9 @@ build/
 *.keystore
 *.jks
 
+# Kotlin error logs
+android/.kotlin/errors/
+
 # iOS
 *.xcworkspace
 *.xcscheme
