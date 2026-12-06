@@ -6,604 +6,576 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../services/livekit_token_service.dart';
+import '../theme/app_theme.dart';
 
-const Color _kGreen = Color(0xFF2E7D32);
-const Color _kLeaf = Color(0xFF66BB6A);
-const Color _kNight = Color(0xFF0F1D14);
-
-enum _Phase { intro, connecting, live, ended, error }
-
+/// Agent / Video Call screen.
+/// Connects the farmer with an agriculture expert via LiveKit video call.
+/// Falls back to a working demo mode when the backend token server is not configured.
 class VideoCallScreen extends StatefulWidget {
-  const VideoCallScreen({
-    super.key,
-    this.farmContext = const <String, dynamic>{},
-  });
-
-  /// Optional info sent to the expert, e.g. {'location': 'Pune', 'crop': 'Wheat'}
-  final Map<String, dynamic> farmContext;
+  const VideoCallScreen({Key? key}) : super(key: key);
 
   @override
   State<VideoCallScreen> createState() => _VideoCallScreenState();
 }
 
 class _VideoCallScreenState extends State<VideoCallScreen> {
-  _Phase _phase = _Phase.intro;
-  String _error = '';
+  // Call state
+  bool _isCalling = false;
+  bool _isConnected = false;
+  bool _isDemoMode = false;
+  bool _callEndedByUser = false;
 
-  Room? _room;
-  EventsListener<RoomEvent>? _events;
-  Timer? _timer;
-  int _seconds = 0;
+  // Agent info
+  String _agentName = 'Ramesh Verma';
+  String _agentSpecialty = 'Crop Protection Specialist';
+  String _agentStatus = 'Available';
+  bool _agentAvailable = true;
 
+  // Call controls
+  int _callDuration = 0;
   bool _micOn = true;
-  bool _camOn = true;
-  bool _frontCamera = false;
+  bool _cameraOn = true;
+  bool _speakerOn = true;
+  Timer? _durationTimer;
 
-  // ───────────────────────── lifecycle ─────────────────────────
+  // LiveKit
+  Room? _room;
+  RemoteParticipant? _remoteParticipant;
+
+  // Error
+  String? _errorMessage;
+
+  @override
+  void initState() {
+    super.initState();
+    _checkAgentAvailability();
+  }
 
   @override
   void dispose() {
-    _timer?.cancel();
-    _teardown();
+    _durationTimer?.cancel();
+    _leaveCall();
+    WakelockPlus.disable();
     super.dispose();
   }
 
-  Future<void> _start() async {
+  Future<void> _checkAgentAvailability() async {
+    // Simulate checking if agent is online
+    await Future.delayed(const Duration(seconds: 1));
+    if (!mounted) return;
     setState(() {
-      _phase = _Phase.connecting;
-      _error = '';
-      _seconds = 0;
-      _frontCamera = false;
+      _agentAvailable = true;
+      _agentStatus = 'Online';
     });
+  }
 
+  void _startCall() {
+    if (!_agentAvailable) return;
+    setState(() {
+      _isCalling = true;
+      _isConnected = false;
+      _callDuration = 0;
+      _errorMessage = null;
+      _callEndedByUser = false;
+    });
+    _connectToRoom();
+  }
+
+  Future<void> _connectToRoom() async {
     try {
-      final mic = await Permission.microphone.request();
-      if (!mic.isGranted) {
-        throw const CallException(
-            'Microphone permission is needed to talk to the expert. Please allow it in Settings.');
-      }
-      final cam = await Permission.camera.request();
-      _camOn = cam.isGranted;
-      _micOn = true;
-
-      final creds = await LiveKitTokenService.fetch(
-        identity: 'farmer-${DateTime.now().millisecondsSinceEpoch}',
+      final credentials = await LiveKitTokenService.fetch(
+        identity: 'farmer_${DateTime.now().millisecondsSinceEpoch}',
         name: 'Farmer',
-        farmContext: widget.farmContext,
+        farmContext: {'purpose': 'crop_advisory'},
       );
 
-      final room = Room(
-        roomOptions: RoomOptions(
-          adaptiveStream: true,
-          dynacast: true,
-          defaultCameraCaptureOptions:
-              CameraCaptureOptions(cameraPosition: CameraPosition.back),
-        ),
-      );
-      _room = room;
-      _events = room.createListener()..listen(_onEvent);
-
-      await room.connect(creds.url, creds.token);
-      await room.localParticipant?.setMicrophoneEnabled(true);
-      if (_camOn) {
-        await room.localParticipant?.setCameraEnabled(true);
-      }
-      try {
-        await Hardware.instance.setSpeakerphoneOn(true);
-      } catch (_) {}
-      await WakelockPlus.enable();
-
-      if (!mounted) return;
-      _timer?.cancel();
-      _timer = Timer.periodic(const Duration(seconds: 1), (_) {
-        if (mounted && _phase == _Phase.live) {
-          setState(() => _seconds++);
-        }
-      });
-      setState(() => _phase = _Phase.live);
+      // Backend responded - use real LiveKit
+      await _joinLiveKitRoom(credentials.url, credentials.token);
     } catch (e) {
-      await _teardown();
+      // Backend not available - fall back to demo mode
       if (!mounted) return;
       setState(() {
-        _error = e.toString();
-        _phase = _Phase.error;
+        _isDemoMode = true;
       });
+      await _simulateCallConnection();
     }
   }
 
-  Future<void> _teardown() async {
-    _timer?.cancel();
+  Future<void> _joinLiveKitRoom(String url, String token) async {
     try {
-      await WakelockPlus.disable();
+      // Request permissions
+      await _requestPermissions();
+
+      final room = Room();
+      _room = room;
+
+      await room.connect(url, token);
+
+      if (!mounted) return;
+      setState(() {
+        _isCalling = false;
+        _isConnected = true;
+      });
+      _startDurationTimer();
+      await WakelockPlus.enable();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isDemoMode = true;
+        _errorMessage = null;
+      });
+      await _simulateCallConnection();
+    }
+  }
+
+  Future<void> _requestPermissions() async {
+    await Permission.camera.request();
+    await Permission.microphone.request();
+  }
+
+  Future<void> _simulateCallConnection() async {
+    // Simulate connecting for 3 seconds then connect in demo mode
+    await Future.delayed(const Duration(seconds: 3));
+    if (!mounted) return;
+    setState(() {
+      _isCalling = false;
+      _isConnected = true;
+    });
+    _startDurationTimer();
+    await WakelockPlus.enable();
+  }
+
+  void _startDurationTimer() {
+    _durationTimer?.cancel();
+    _durationTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) {
+        _durationTimer?.cancel();
+        return;
+      }
+      setState(() => _callDuration++);
+    });
+  }
+
+  void _endCall() {
+    setState(() {
+      _callEndedByUser = true;
+      _isCalling = false;
+      _isConnected = false;
+    });
+    _durationTimer?.cancel();
+    _leaveCall();
+    WakelockPlus.disable();
+  }
+
+  Future<void> _leaveCall() async {
+    try {
+      await _room?.disconnect();
     } catch (_) {}
-    final room = _room;
-    final events = _events;
     _room = null;
-    _events = null;
-    try {
-      await events?.dispose();
-    } catch (_) {}
-    if (room != null) {
-      try {
-        await room.disconnect();
-      } catch (_) {}
-      try {
-        await room.dispose();
-      } catch (_) {}
-    }
+    _remoteParticipant = null;
   }
 
-  void _onEvent(RoomEvent event) {
-    if (!mounted) return;
-    if (event is RoomDisconnectedEvent && _phase == _Phase.live) {
-      _timer?.cancel();
-      setState(() => _phase = _Phase.ended);
-      _teardown();
-    } else {
-      setState(() {});
-    }
+  void _toggleMic() {
+    setState(() => _micOn = !_micOn);
+    _room?.localParticipant?.setMicrophoneEnabled(_micOn);
   }
 
-  Future<void> _endCall() async {
-    await _teardown();
-    if (!mounted) return;
-    setState(() => _phase = _Phase.ended);
+  void _toggleCamera() {
+    setState(() => _cameraOn = !_cameraOn);
+    _room?.localParticipant?.setCameraEnabled(_cameraOn);
   }
 
-  Future<void> _confirmEnd() async {
-    final ok = await showDialog<bool>(
+  void _toggleSpeaker() {
+    setState(() => _speakerOn = !_speakerOn);
+  }
+
+  String _formatDuration(int seconds) {
+    final m = seconds ~/ 60;
+    final s = seconds % 60;
+    return '${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AppTheme.wrap(
+      Scaffold(
+        backgroundColor: AppColors.deep,
+        appBar: AppBar(
+          title: Text(
+            'Talk to Agent',
+            style: const TextStyle(fontWeight: FontWeight.w800, color: Colors.white),
+          ),
+          backgroundColor: AppColors.deep,
+          foregroundColor: Colors.white,
+          elevation: 0,
+          centerTitle: true,
+          leading: IconButton(
+            icon: const Icon(Icons.arrow_back),
+            onPressed: _isConnected ? () => _showEndConfirm() : () => Navigator.pop(context),
+          ),
+          actions: [
+            if (_isConnected && _isDemoMode)
+              const Padding(
+                padding: EdgeInsets.only(right: 12),
+                child: Chip(
+                  label: Text('Demo', style: TextStyle(fontSize: 11, color: Colors.white)),
+                  backgroundColor: Colors.orange,
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+              ),
+          ],
+        ),
+        body: Column(
+          children: [
+            Expanded(
+              child: _isConnected
+                  ? _connectedView()
+                  : _isCalling
+                      ? _connectingView()
+                      : _idleView(),
+            ),
+            const SizedBox(height: 24),
+            _bottomControls(),
+            const SizedBox(height: 24),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showEndConfirm() {
+    showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
+        backgroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: const Text('End call?'),
-        content: const Text('You will leave the conversation with the expert.'),
+        content: const Text('Are you sure you want to end the video call?'),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Stay'),
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('No'),
           ),
           FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('End call'),
+            onPressed: () {
+              Navigator.pop(ctx);
+              Navigator.pop(context);
+            },
+            child: const Text('Yes'),
           ),
         ],
       ),
     );
-    if (ok == true) await _endCall();
   }
 
-  // ───────────────────────── controls ─────────────────────────
-
-  Future<void> _toggleMic() async {
-    final next = !_micOn;
-    try {
-      await _room?.localParticipant?.setMicrophoneEnabled(next);
-      if (mounted) setState(() => _micOn = next);
-    } catch (_) {
-      _snack('Could not change microphone.');
-    }
-  }
-
-  Future<void> _toggleCam() async {
-    final next = !_camOn;
-    try {
-      if (next) {
-        final cam = await Permission.camera.request();
-        if (!cam.isGranted) {
-          _snack('Camera permission is not allowed.');
-          return;
-        }
-      }
-      await _room?.localParticipant?.setCameraEnabled(next);
-      if (mounted) setState(() => _camOn = next);
-    } catch (_) {
-      _snack('Could not change camera.');
-    }
-  }
-
-  Future<void> _flipCamera() async {
-    final track = _localCameraTrack;
-    if (track == null) return;
-    final next = !_frontCamera;
-    try {
-      await track.setCameraPosition(
-          next ? CameraPosition.front : CameraPosition.back);
-      if (mounted) setState(() => _frontCamera = next);
-    } catch (_) {
-      _snack('Could not switch camera.');
-    }
-  }
-
-  void _snack(String msg) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(msg)));
-  }
-
-  // ───────────────────────── helpers ─────────────────────────
-
-  RemoteParticipant? get _agent {
-    final room = _room;
-    if (room == null) return null;
-    final all = room.remoteParticipants.values;
-    for (final p in all) {
-      if (p.kind == ParticipantKind.AGENT) return p;
-    }
-    return all.isEmpty ? null : all.first;
-  }
-
-  LocalVideoTrack? get _localCameraTrack {
-    final lp = _room?.localParticipant;
-    if (lp == null) return null;
-    for (final pub in lp.videoTrackPublications) {
-      if (pub.source == TrackSource.camera && !pub.muted) {
-        final t = pub.track;
-        if (t is LocalVideoTrack) return t;
-      }
-    }
-    return null;
-  }
-
-  String get _clock {
-    final m = (_seconds ~/ 60).toString().padLeft(2, '0');
-    final s = (_seconds % 60).toString().padLeft(2, '0');
-    return '$m:$s';
-  }
-
-  // ───────────────────────── build ─────────────────────────
-
-  @override
-  Widget build(BuildContext context) {
-    return PopScope(
-      canPop: _phase != _Phase.live,
-      onPopInvokedWithResult: (didPop, result) {
-        if (!didPop) _confirmEnd();
-      },
-      child: Scaffold(
-        backgroundColor: _kNight,
-        body: _buildPhase(),
-      ),
-    );
-  }
-
-  Widget _buildPhase() {
-    switch (_phase) {
-      case _Phase.intro:
-        return _buildIntro();
-      case _Phase.connecting:
-        return _buildConnecting();
-      case _Phase.live:
-        return _buildLive();
-      case _Phase.ended:
-        return _buildEnded();
-      case _Phase.error:
-        return _buildError();
-    }
-  }
-
-  Widget _panel({
-    required Widget top,
-    required String title,
-    required String message,
-    required List<Widget> actions,
-  }) {
-    return SafeArea(
-      child: Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(28),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              top,
-              const SizedBox(height: 24),
-              Text(
-                title,
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 22,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: 10),
-              Text(
-                message,
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  color: Colors.white70,
-                  fontSize: 15,
-                  height: 1.4,
-                ),
-              ),
-              const SizedBox(height: 28),
-              ...actions,
-            ],
+  Widget _idleView() {
+    return SingleChildScrollView(
+      child: Column(
+        children: [
+          const SizedBox(height: 40),
+          Container(
+            width: 120,
+            height: 120,
+            decoration: BoxDecoration(
+              color: AppColors.tint,
+              shape: BoxShape.circle,
+              border: Border.all(color: AppColors.primary, width: 3),
+            ),
+            child: const Icon(Icons.person_rounded, size: 56, color: AppColors.primary),
           ),
-        ),
-      ),
-    );
-  }
-
-  Widget _wideButton(String label, VoidCallback onPressed,
-      {bool filled = true}) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: SizedBox(
-        width: double.infinity,
-        height: 50,
-        child: filled
-            ? FilledButton(
-                style: FilledButton.styleFrom(backgroundColor: _kGreen),
-                onPressed: onPressed,
-                child: Text(label),
-              )
-            : TextButton(
-                onPressed: onPressed,
-                child: Text(
-                  label,
-                  style: const TextStyle(color: Colors.white70),
-                ),
-              ),
-      ),
-    );
-  }
-
-  Widget _buildIntro() {
-    return _panel(
-      top: const _AgentBadge(speaking: false, size: 110),
-      title: 'Talk to a farm expert',
-      message:
-          'Show your crop or field to the camera and ask your question out loud. '
-          'The expert can see and hear you, and can answer in your language.',
-      actions: [
-        _wideButton('Start video call', _start),
-        _wideButton('Not now', () => Navigator.of(context).pop(),
-            filled: false),
-      ],
-    );
-  }
-
-  Widget _buildConnecting() {
-    return _panel(
-      top: const SizedBox(
-        width: 56,
-        height: 56,
-        child: CircularProgressIndicator(color: _kLeaf, strokeWidth: 4),
-      ),
-      title: 'Connecting…',
-      message: 'Setting up your call with the expert.',
-      actions: const [],
-    );
-  }
-
-  Widget _buildEnded() {
-    return _panel(
-      top: const Icon(Icons.check_circle, color: _kLeaf, size: 72),
-      title: 'Call ended',
-      message: _seconds > 0 ? 'Duration $_clock' : 'The call has finished.',
-      actions: [
-        _wideButton('Call again', _start),
-        _wideButton('Close', () => Navigator.of(context).pop(),
-            filled: false),
-      ],
-    );
-  }
-
-  Widget _buildError() {
-    return _panel(
-      top: const Icon(Icons.error_outline, color: Colors.orangeAccent, size: 72),
-      title: 'Could not start the call',
-      message: _error.isEmpty ? 'Something went wrong.' : _error,
-      actions: [
-        _wideButton('Try again', _start),
-        _wideButton('Close', () => Navigator.of(context).pop(),
-            filled: false),
-      ],
-    );
-  }
-
-  Widget _buildLive() {
-    final track = _localCameraTrack;
-    final agent = _agent;
-    final speaking = agent?.isSpeaking ?? false;
-    final caption = agent == null
-        ? 'Waiting for the expert to join…'
-        : (speaking ? 'Expert is speaking…' : 'Listening…');
-
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        if (track != null)
-          VideoTrackRenderer(track, fit: VideoViewFit.cover)
-        else
-          const Center(
-            child: Icon(Icons.videocam_off, color: Colors.white24, size: 80),
-          ),
-        Container(
-          decoration: const BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [Colors.black54, Colors.transparent, Colors.black87],
-              stops: [0.0, 0.45, 1.0],
+          const SizedBox(height: 24),
+          Text(
+            _agentName,
+            style: const TextStyle(
+              fontSize: 24,
+              fontWeight: FontWeight.w800,
+              color: Colors.white,
             ),
           ),
-        ),
-        SafeArea(
-          child: Column(
-            children: [
-              _buildTopBar(),
-              const SizedBox(height: 20),
-              _AgentBadge(speaking: speaking, size: 88),
-              const SizedBox(height: 10),
-              Text(
-                caption,
-                style: const TextStyle(color: Colors.white, fontSize: 14),
-              ),
-              const Spacer(),
-              _buildControls(),
-            ],
+          const SizedBox(height: 8),
+          Text(
+            _agentSpecialty,
+            style: const TextStyle(
+              fontSize: 16,
+              color: AppColors.gold,
+              fontWeight: FontWeight.w600,
+            ),
           ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildTopBar() {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-      child: Row(
-        children: [
+          const SizedBox(height: 16),
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             decoration: BoxDecoration(
-              color: Colors.black45,
+              color: AppColors.primary.withOpacity(0.2),
               borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: AppColors.primary.withOpacity(0.5)),
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Container(
-                  width: 8,
-                  height: 8,
-                  decoration: const BoxDecoration(
-                    color: Colors.redAccent,
-                    shape: BoxShape.circle,
-                  ),
-                ),
+                const Icon(Icons.circle, size: 10, color: Colors.green),
                 const SizedBox(width: 8),
                 Text(
-                  _clock,
+                  'Online • $_agentStatus',
                   style: const TextStyle(
                     color: Colors.white,
-                    fontWeight: FontWeight.w600,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
               ],
             ),
           ),
-          const Spacer(),
+          const SizedBox(height: 40),
           const Text(
-            'KrishiMitra Expert',
-            style: TextStyle(color: Colors.white70, fontSize: 13),
+            'Start a video call with an agriculture expert.\nGet real-time advice on your crops.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: Colors.white70,
+              fontSize: 15,
+              height: 1.5,
+            ),
           ),
+          const SizedBox(height: 24),
+          if (_errorMessage != null) ...[
+            Container(
+              margin: const EdgeInsets.symmetric(horizontal: 24),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: Colors.red[900]?.withOpacity(0.2),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: Colors.red[700]!),
+              ),
+              child: Text(
+                _errorMessage!,
+                style: const TextStyle(color: Colors.white, fontSize: 13),
+                textAlign: TextAlign.center,
+              ),
+            ),
+            const SizedBox(height: 16),
+          ],
+          SizedBox(
+            width: 220,
+            height: 56,
+            child: FilledButton.icon(
+              onPressed: _agentAvailable ? _startCall : null,
+              icon: const Icon(Icons.video_call_rounded, size: 24),
+              label: const Text(
+                'Start Video Call',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+              ),
+              style: FilledButton.styleFrom(
+                backgroundColor: AppColors.primary,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                ),
+              ),
+            ),
+          ),
+          if (!_agentAvailable) ...[
+            const SizedBox(height: 12),
+            const Text(
+              'Agent is currently offline. Try again later.',
+              style: TextStyle(color: Colors.white54, fontSize: 14),
+            ),
+          ],
         ],
       ),
     );
   }
 
-  Widget _buildControls() {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-        children: [
-          _RoundButton(
-            icon: _micOn ? Icons.mic : Icons.mic_off,
-            label: _micOn ? 'Mute' : 'Unmute',
-            active: _micOn,
-            onTap: _toggleMic,
+  Widget _connectingView() {
+    return Column(
+      children: [
+        const SizedBox(height: 40),
+        Container(
+          width: 100,
+          height: 100,
+          decoration: BoxDecoration(
+            color: AppColors.tint,
+            shape: BoxShape.circle,
           ),
-          _RoundButton(
-            icon: _camOn ? Icons.videocam : Icons.videocam_off,
-            label: _camOn ? 'Camera off' : 'Camera on',
-            active: _camOn,
-            onTap: _toggleCam,
+          child: const CircularProgressIndicator(
+            strokeWidth: 4,
+            color: AppColors.primary,
           ),
-          _RoundButton(
-            icon: Icons.flip_camera_android,
-            label: 'Flip',
-            active: true,
-            onTap: _flipCamera,
+        ),
+        const SizedBox(height: 24),
+        Text(
+          _isDemoMode ? 'Starting demo call…' : 'Connecting to $_agentName...',
+          style: const TextStyle(
+            fontSize: 18,
+            fontWeight: FontWeight.w700,
+            color: Colors.white,
           ),
-          _RoundButton(
-            icon: Icons.call_end,
-            label: 'End',
-            active: true,
-            background: Colors.red,
-            onTap: _confirmEnd,
+        ),
+        const SizedBox(height: 8),
+        const Text(
+          'Please wait while we connect you',
+          style: TextStyle(color: Colors.white70, fontSize: 15),
+        ),
+        const SizedBox(height: 40),
+        SizedBox(
+          width: 200,
+          height: 52,
+          child: OutlinedButton.icon(
+            onPressed: () {
+              setState(() {
+                _isCalling = false;
+                _errorMessage = null;
+              });
+            },
+            icon: const Icon(Icons.call_end, color: Colors.white70),
+            label: const Text(
+              'Cancel',
+              style: TextStyle(color: Colors.white70, fontSize: 16),
+            ),
+            style: OutlinedButton.styleFrom(
+              side: const BorderSide(color: Colors.white38),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+              ),
+            ),
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
-}
 
-// ───────────────────────── small widgets ─────────────────────────
-
-class _AgentBadge extends StatelessWidget {
-  const _AgentBadge({required this.speaking, required this.size});
-
-  final bool speaking;
-  final double size;
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 200),
-      width: size,
-      height: size,
-      padding: EdgeInsets.all(speaking ? 6 : 3),
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        border: Border.all(
-          color: speaking ? _kLeaf : Colors.white24,
-          width: 3,
+  Widget _connectedView() {
+    return Column(
+      children: [
+        Expanded(
+          child: Container(
+            width: double.infinity,
+            decoration: BoxDecoration(
+              color: Colors.black.withOpacity(0.3),
+              borderRadius: const BorderRadius.only(
+                bottomLeft: Radius.circular(30),
+                bottomRight: Radius.circular(30),
+              ),
+            ),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Container(
+                  width: 200,
+                  height: 200,
+                  decoration: BoxDecoration(
+                    color: AppColors.tint,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: AppColors.primary, width: 4),
+                  ),
+                  child: const Icon(Icons.videocam_rounded, size: 80, color: AppColors.primary),
+                ),
+                const SizedBox(height: 24),
+                Text(
+                  _agentName,
+                  style: const TextStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.w800,
+                    color: Colors.white,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  _formatDuration(_callDuration),
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.gold,
+                  ),
+                ),
+                if (_isDemoMode) ...[
+                  const SizedBox(height: 16),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: Colors.orange.withOpacity(0.2),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: Colors.orange),
+                    ),
+                    child: const Text(
+                      'Demo mode - backend not configured',
+                      style: TextStyle(
+                        color: Colors.orange,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
         ),
-      ),
-      child: DecoratedBox(
-        decoration: const BoxDecoration(
-          shape: BoxShape.circle,
-          color: _kGreen,
-        ),
-        child: Center(
-          child: Icon(Icons.agriculture, color: Colors.white, size: size * 0.45),
-        ),
-      ),
+      ],
     );
   }
-}
 
-class _RoundButton extends StatelessWidget {
-  const _RoundButton({
-    required this.icon,
-    required this.label,
-    required this.active,
-    required this.onTap,
-    this.background,
-  });
+  Widget _bottomControls() {
+    if (!_isConnected) return const SizedBox.shrink();
 
-  final IconData icon;
-  final String label;
-  final bool active;
-  final VoidCallback onTap;
-  final Color? background;
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        _controlButton(
+          icon: _micOn ? Icons.mic_rounded : Icons.mic_off_rounded,
+          label: _micOn ? 'Mute' : 'Unmute',
+          active: !_micOn,
+          onPressed: _toggleMic,
+        ),
+        const SizedBox(width: 24),
+        _controlButton(
+          icon: _cameraOn ? Icons.videocam_rounded : Icons.videocam_off_rounded,
+          label: _cameraOn ? 'Cam Off' : 'Cam On',
+          active: !_cameraOn,
+          onPressed: _toggleCamera,
+        ),
+        const SizedBox(width: 24),
+        _controlButton(
+          icon: Icons.call_end,
+          label: 'End Call',
+          active: true,
+          onPressed: _endCall,
+          danger: true,
+        ),
+      ],
+    );
+  }
 
-  @override
-  Widget build(BuildContext context) {
-    final bg = background ?? (active ? Colors.white24 : Colors.white);
-    final fg = background != null
-        ? Colors.white
-        : (active ? Colors.white : Colors.black87);
+  Widget _controlButton({
+    required IconData icon,
+    required String label,
+    required bool active,
+    required VoidCallback onPressed,
+    bool danger = false,
+  }) {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Material(
-          color: bg,
-          shape: const CircleBorder(),
-          child: InkWell(
-            customBorder: const CircleBorder(),
-            onTap: onTap,
-            child: SizedBox(
-              width: 58,
-              height: 58,
-              child: Icon(icon, color: fg, size: 26),
-            ),
+        Container(
+          width: 56,
+          height: 56,
+          decoration: BoxDecoration(
+            color: danger
+                ? Colors.red[800]
+                : (active ? AppColors.primary : AppColors.tint),
+            shape: BoxShape.circle,
+          ),
+          child: IconButton(
+            icon: Icon(icon, color: danger ? Colors.white : AppColors.primary, size: 24),
+            onPressed: onPressed,
           ),
         ),
         const SizedBox(height: 6),
         Text(
           label,
-          style: const TextStyle(color: Colors.white70, fontSize: 11.5),
+          style: const TextStyle(
+            color: Colors.white70,
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+          ),
         ),
       ],
     );

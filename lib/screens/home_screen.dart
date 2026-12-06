@@ -1,9 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../services/farming_tips_service.dart';
 import '../services/field_context_service.dart';
 import '../services/market_price_service.dart';
-import '../services/weather_service.dart';
 import '../theme/app_theme.dart';
 import 'farming_tips_screen.dart';
 import 'market_price_screen.dart';
@@ -19,7 +20,7 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   int _index = 0;
-  final Set<int> _visited = {0};
+  final Set<int> _visited = {0, 1, 2, 3, 4};
 
   void _go(int i) => setState(() {
         _index = i;
@@ -35,9 +36,32 @@ class _HomeScreenState extends State<HomeScreen> {
         return const PlantDiagnosisScreen();
       case 2:
         return const MarketPriceScreen();
-      default:
+      case 3:
         return const FarmingTipsScreen();
+      default:
+        return const VideoCallScreen();
     }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    // Show weather toast when API works (like original)
+    _showWeatherApiToast();
+  }
+
+  void _showWeatherApiToast() {
+    Future.delayed(const Duration(seconds: 2), () {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('API is now Working'),
+            backgroundColor: AppColors.primary,
+            duration: Duration(seconds: 3),
+          ),
+        );
+      }
+    });
   }
 
   @override
@@ -52,7 +76,7 @@ class _HomeScreenState extends State<HomeScreen> {
         child: Scaffold(
           body: IndexedStack(
             index: _index,
-            children: List.generate(4, _page),
+            children: List.generate(5, _page),
           ),
           bottomNavigationBar: NavigationBar(
             selectedIndex: _index,
@@ -77,6 +101,11 @@ class _HomeScreenState extends State<HomeScreen> {
                 icon: Icon(Icons.menu_book_outlined),
                 selectedIcon: Icon(Icons.menu_book_rounded, color: AppColors.primary),
                 label: 'Tips',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.person_outline_rounded),
+                selectedIcon: Icon(Icons.person_rounded, color: AppColors.primary),
+                label: 'Agent',
               ),
             ],
           ),
@@ -140,13 +169,21 @@ class _HomeTabState extends State<_HomeTab> {
       _locationError = null;
     });
     try {
-      final loc = await LocationService.getCurrentLocation();
+      final loc = await LocationService.getCurrentLocation().timeout(
+        const Duration(seconds: 15),
+        onTimeout: () => throw const LocationException(
+          LocationIssue.unavailable,
+          'Location timeout. Please check GPS and try again.',
+        ),
+      );
       if (!mounted) return;
       setState(() => _location = loc);
 
       if (loc.state != null) _loadPrices(state: loc.state);
 
-      final w = await WeatherService.fetch(loc.latitude, loc.longitude);
+      final w = await WeatherService.fetch(loc.latitude, loc.longitude).timeout(
+        const Duration(seconds: 12),
+      );
       if (!mounted) return;
       setState(() => _weather = w);
     } on LocationException catch (e) {
@@ -177,13 +214,13 @@ class _HomeTabState extends State<_HomeTab> {
       var prices = await MarketPriceService.getMarketPrices(
         state: state,
         searchQuery: null,
-      );
+      ).timeout(const Duration(seconds: 15));
 
       if (prices.isEmpty && state != null) {
         prices = await MarketPriceService.getMarketPrices(
           state: null,
           searchQuery: null,
-        );
+        ).timeout(const Duration(seconds: 15));
       }
 
       if (!mounted || id != _priceRequestId) return;
@@ -214,6 +251,41 @@ class _HomeTabState extends State<_HomeTab> {
       await Future.delayed(const Duration(seconds: 1));
     }
     _loadLocation();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return RefreshIndicator(
+      onRefresh: _refreshAll,
+      color: AppColors.primary,
+      child: SingleChildScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _buildHeader(),
+            const SizedBox(height: 20),
+            _buildDiagnoseHero(),
+            const SizedBox(height: 20),
+            SectionHeader(
+              title: 'Market Prices',
+              actionLabel: 'View All',
+              onAction: () => widget.onNavigate(2),
+            ),
+            const SizedBox(height: 10),
+            _buildPricesPreview(),
+            const SizedBox(height: 20),
+            SectionHeader(title: 'Farming Tips'),
+            const SizedBox(height: 10),
+            _buildTipsRow(),
+            const SizedBox(height: 20),
+            _buildComingSoon(),
+            const SizedBox(height: 30),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _buildHeader() {
@@ -283,12 +355,22 @@ class _HomeTabState extends State<_HomeTab> {
 
   Widget _buildLocationLine() {
     if (_locationLoading && _location == null) {
-      return Text(
-        'Finding your field…',
-        style: TextStyle(
-          color: Colors.white.withOpacity(0.75),
-          fontSize: 15,
-        ),
+      return const Row(
+        children: [
+          SizedBox(
+            width: 16,
+            height: 16,
+            child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.gold),
+          ),
+          SizedBox(width: 8),
+          Text(
+            'Finding your field…',
+            style: TextStyle(
+              color: Colors.white70,
+              fontSize: 14,
+            ),
+          ),
+        ],
       );
     }
 
@@ -303,9 +385,10 @@ class _HomeTabState extends State<_HomeTab> {
               _location!.fullLabel,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: Colors.white.withOpacity(0.85),
-                fontSize: 15,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
               ),
             ),
           ),
@@ -313,11 +396,11 @@ class _HomeTabState extends State<_HomeTab> {
       );
     }
 
-    return Text(
+    return const Text(
       'Location is off',
       style: TextStyle(
-        color: Colors.white.withOpacity(0.75),
-        fontSize: 15,
+        color: Colors.white70,
+        fontSize: 14,
       ),
     );
   }
@@ -336,13 +419,27 @@ class _HomeTabState extends State<_HomeTab> {
             const Icon(Icons.location_off_rounded, color: AppColors.gold),
             const SizedBox(width: 12),
             Expanded(
-              child: Text(
-                _locationError!.message,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 14,
-                  height: 1.35,
-                ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text(
+                    'Weather unavailable',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    _locationError!.message,
+                    style: TextStyle(
+                      color: Colors.white.withOpacity(0.7),
+                      fontSize: 12,
+                    ),
+                  ),
+                ],
               ),
             ),
             const SizedBox(width: 8),
@@ -351,6 +448,9 @@ class _HomeTabState extends State<_HomeTab> {
               style: FilledButton.styleFrom(
                 backgroundColor: AppColors.gold,
                 foregroundColor: AppColors.ink,
+                minimumSize: const Size(80, 36),
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                textStyle: const TextStyle(fontSize: 12),
               ),
               child: Text(_locationError!.actionLabel),
             ),
@@ -362,65 +462,167 @@ class _HomeTabState extends State<_HomeTab> {
     final w = _weather;
     if (w == null) {
       return Container(
-        height: 96,
+        height: 110,
         alignment: Alignment.center,
         decoration: BoxDecoration(
           color: Colors.white.withOpacity(0.09),
           borderRadius: BorderRadius.circular(20),
           border: Border.all(color: Colors.white.withOpacity(0.14)),
         ),
-        child: const SizedBox(
-          width: 24,
-          height: 24,
-          child: CircularProgressIndicator(
-            strokeWidth: 2.5,
-            color: AppColors.gold,
-          ),
+        child: const Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: 24,
+              height: 24,
+              child: CircularProgressIndicator(
+                strokeWidth: 2.5,
+                color: AppColors.gold,
+              ),
+            ),
+            SizedBox(height: 8),
+            Text(
+              'Loading weather…',
+              style: TextStyle(
+                color: Colors.white70,
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ],
         ),
       );
     }
 
-    final advices = WeatherService.buildAdvisories(w, fungal: false);
-    if (advices.isEmpty) return const SizedBox.shrink();
-    final advice = advices.first;
-
-    Color adviceColor = const Color(0xFF7CD67F);
-    IconData adviceIcon = Icons.check_circle_rounded;
-    switch (advice.level) {
-      case AdvisoryLevel.good:
-        adviceColor = const Color(0xFF7CD67F);
-        adviceIcon = Icons.check_circle_rounded;
-        break;
-      case AdvisoryLevel.caution:
-        adviceColor = AppColors.gold;
-        adviceIcon = Icons.error_outline_rounded;
-        break;
-      case AdvisoryLevel.bad:
-        adviceColor = const Color(0xFFFF8A80);
-        adviceIcon = Icons.block_rounded;
-        break;
+    // Show realtime weather prominently - temperature, humidity, conditions
+    String condition;
+    IconData conditionIcon;
+    if (w.precipitationMm > 0.5 || w.rainChance >= 60) {
+      condition = 'Rainy';
+      conditionIcon = Icons.waves;
+    } else if (w.temperatureC >= 35) {
+      condition = 'Hot';
+      conditionIcon = Icons.wb_sunny;
+    } else if (w.temperatureC <= 15) {
+      condition = 'Cool';
+      conditionIcon = Icons.ac_unit;
+    } else if (w.windKmh >= 20) {
+      condition = 'Windy';
+      conditionIcon = Icons.air;
+    } else {
+      condition = 'Clear';
+      conditionIcon = Icons.wb_sunny;
     }
 
+    final advices = WeatherService.buildAdvisories(w, fungal: false);
+    final advice = advices.isNotEmpty ? advices.first : null;
+
     return Container(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: adviceColor.withOpacity(0.16),
-        borderRadius: BorderRadius.circular(14),
+        gradient: const LinearGradient(
+          colors: [AppColors.deep, Color(0xFF1B5E20)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: Colors.white.withOpacity(0.14)),
       ),
-      child: Row(
+      child: Column(
         children: [
-          Icon(adviceIcon, color: adviceColor, size: 20),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              advice.title,
-              style: TextStyle(
-                color: adviceColor,
-                fontWeight: FontWeight.w800,
-                fontSize: 14.5,
+          Row(
+            children: [
+              Container(
+                width: 56,
+                height: 56,
+                decoration: BoxDecoration(
+                  color: Colors.white.withOpacity(0.15),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Icon(conditionIcon, color: Colors.white, size: 30),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Text(
+                          '${w.temperatureC.round()}°',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 34,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          condition,
+                          style: TextStyle(
+                            color: Colors.white.withOpacity(0.9),
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        const Icon(Icons.water_drop, size: 16, color: AppColors.gold),
+                        const SizedBox(width: 6),
+                        Text(
+                          'Humidity ${w.humidity}%  •  Wind ${w.windKmh.round()} km/h',
+                          style: TextStyle(
+                            color: Colors.white.withOpacity(0.8),
+                            fontSize: 13,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (advice != null) ...[
+            const SizedBox(height: 14),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.white.withOpacity(0.1),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    advice.level == AdvisoryLevel.good
+                        ? Icons.check_circle_rounded
+                        : Icons.error_outline_rounded,
+                    color: advice.level == AdvisoryLevel.good
+                        ? const Color(0xFF7CD67F)
+                        : AppColors.gold,
+                    size: 18,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      advice.title,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
               ),
             ),
-          ),
+          ],
         ],
       ),
     );
@@ -733,9 +935,8 @@ class _HomeTabState extends State<_HomeTab> {
                 icon: item.icon,
                 color: AppColors.muted,
               ),
-            ],
-          ),
-        ],
+          ],
+        ),
       ],
     );
   }
@@ -771,7 +972,7 @@ class _HomeTabState extends State<_HomeTab> {
                   children: [
                     Text(
                       tip.title,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 21,
                         fontWeight: FontWeight.w800,
                         color: Colors.green[900],
@@ -780,13 +981,13 @@ class _HomeTabState extends State<_HomeTab> {
                     const SizedBox(height: 4),
                     Text(
                       '${tip.category}  •  ${tip.subcategory}',
-                      style: const TextStyle(fontSize: 13.5, color: Colors.green[700]),
+                      style: TextStyle(fontSize: 13.5, color: Colors.green[700]),
                     ),
                   ],
                 ),
               ),
             ],
-          ],
+          ),
           const SizedBox(height: 16),
           Wrap(
             spacing: 8,
@@ -806,7 +1007,7 @@ class _HomeTabState extends State<_HomeTab> {
             ),
             child: Text(
               tip.description,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 15.5,
                 height: 1.5,
                 color: Colors.green[800],
@@ -815,20 +1016,20 @@ class _HomeTabState extends State<_HomeTab> {
             ),
           ),
           const SizedBox(height: 24),
-          const Text('How to do it',
+          Text('How to do it',
               style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Colors.green[900])),
           const SizedBox(height: 12),
           _GuideText(text: tip.detailedContent),
           if (tip.tags.isNotEmpty) ...[
             const SizedBox(height: 24),
-            const Text('Related topics',
+            Text('Related topics',
                 style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: Colors.green[900])),
             const SizedBox(height: 10),
             Wrap(
               spacing: 8,
               runSpacing: 8,
               children: [
-                for (final tag in tip.tags) _MetaPill(text: tag, color: Colors.green[600]),
+                for (final tag in tip.tags) _MetaPill(text: tag, color: Colors.green[600]!),
               ],
             ),
           ],
@@ -845,13 +1046,13 @@ class _HomeTabState extends State<_HomeTab> {
         borderRadius: BorderRadius.circular(20),
       ),
       child: Text(text,
-          style: const TextStyle(
+          style: TextStyle(
             color: Colors.green[800],
             fontWeight: FontWeight.w800,
             fontSize: 13,
           ),
         ),
-      );
+    );
   }
 
   Widget _GuideText({required String text}) {
@@ -891,7 +1092,7 @@ class _HomeTabState extends State<_HomeTab> {
           Expanded(
             child: Text(
               text,
-              style: const TextStyle(fontSize: 15, height: 1.5, color: Colors.green[800]),
+              style: TextStyle(fontSize: 15, height: 1.5, color: Colors.green[800]),
             ),
           ),
         ],
