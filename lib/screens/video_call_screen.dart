@@ -41,6 +41,8 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
   // LiveKit
   Room? _room;
   RemoteParticipant? _remoteParticipant;
+  LocalVideoTrack? _localVideoTrack;
+  LocalAudioTrack? _localAudioTrack;
 
   // Error
   String? _errorMessage;
@@ -60,7 +62,6 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
   }
 
   Future<void> _checkAgentAvailability() async {
-    // Simulate checking if agent is online
     await Future.delayed(const Duration(seconds: 1));
     if (!mounted) return;
     setState(() {
@@ -89,10 +90,8 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
         farmContext: {'purpose': 'crop_advisory'},
       );
 
-      // Backend responded - use real LiveKit
       await _joinLiveKitRoom(credentials.url, credentials.token);
     } catch (e) {
-      // Backend not available - fall back to demo mode
       if (!mounted) return;
       setState(() {
         _isDemoMode = true;
@@ -106,9 +105,12 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
       // Request permissions
       await _requestPermissions();
 
+      if (!mounted) return;
+
       final room = Room();
       _room = room;
 
+      // Connect to the room
       await room.connect(url, token);
 
       if (!mounted) return;
@@ -129,12 +131,16 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
   }
 
   Future<void> _requestPermissions() async {
-    await Permission.camera.request();
-    await Permission.microphone.request();
+    final cameraStatus = await Permission.camera.request();
+    final micStatus = await Permission.microphone.request();
+
+    if (cameraStatus.isPermanentlyDenied || micStatus.isPermanentlyDenied) {
+      if (!mounted) return;
+      openAppSettings();
+    }
   }
 
   Future<void> _simulateCallConnection() async {
-    // Simulate connecting for 3 seconds then connect in demo mode
     await Future.delayed(const Duration(seconds: 3));
     if (!mounted) return;
     setState(() {
@@ -173,6 +179,8 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
     } catch (_) {}
     _room = null;
     _remoteParticipant = null;
+    _localVideoTrack = null;
+    _localAudioTrack = null;
   }
 
   void _toggleMic() {
@@ -443,73 +451,92 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
   }
 
   Widget _connectedView() {
-    return Column(
-      children: [
-        Expanded(
-          child: Container(
-            width: double.infinity,
-            decoration: BoxDecoration(
-              color: Colors.black.withOpacity(0.3),
-              borderRadius: const BorderRadius.only(
-                bottomLeft: Radius.circular(30),
-                bottomRight: Radius.circular(30),
+    return Expanded(
+      child: Container(
+        width: double.infinity,
+        color: Colors.black,
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            // Connection status
+            Container(
+              width: 200,
+              height: 200,
+              decoration: BoxDecoration(
+                color: AppColors.tint,
+                shape: BoxShape.circle,
+                border: Border.all(color: AppColors.primary, width: 4),
               ),
-            ),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Container(
-                  width: 200,
-                  height: 200,
-                  decoration: BoxDecoration(
-                    color: AppColors.tint,
-                    shape: BoxShape.circle,
-                    border: Border.all(color: AppColors.primary, width: 4),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    _cameraOn ? Icons.videocam_rounded : Icons.videocam_off_rounded,
+                    size: 64,
+                    color: AppColors.primary,
                   ),
-                  child: const Icon(Icons.videocam_rounded, size: 80, color: AppColors.primary),
-                ),
-                const SizedBox(height: 24),
-                Text(
-                  _agentName,
-                  style: const TextStyle(
-                    fontSize: 22,
-                    fontWeight: FontWeight.w800,
-                    color: Colors.white,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  _formatDuration(_callDuration),
-                  style: const TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.gold,
-                  ),
-                ),
-                if (_isDemoMode) ...[
                   const SizedBox(height: 16),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: Colors.orange.withOpacity(0.2),
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(color: Colors.orange),
+                  Text(
+                    _isDemoMode ? 'Demo Call' : 'Live Call',
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                      color: Colors.white,
                     ),
-                    child: const Text(
-                      'Demo mode - backend not configured',
-                      style: TextStyle(
-                        color: Colors.orange,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                      ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    _remoteParticipant != null
+                        ? 'Agent connected'
+                        : 'Waiting for agent…',
+                    style: TextStyle(
+                      fontSize: 14,
+                      color: Colors.white70,
                     ),
                   ),
                 ],
-              ],
+              ),
             ),
-          ),
+            const SizedBox(height: 24),
+            Text(
+              _agentName,
+              style: const TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w800,
+                color: Colors.white,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              _formatDuration(_callDuration),
+              style: const TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w700,
+                color: AppColors.gold,
+              ),
+            ),
+            if (_isDemoMode) ...[
+              const SizedBox(height: 16),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                decoration: BoxDecoration(
+                  color: Colors.orange.withOpacity(0.2),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: Colors.orange),
+                ),
+                child: const Text(
+                  'Demo mode - backend not configured',
+                  style: TextStyle(
+                    color: Colors.orange,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ],
         ),
-      ],
+      ),
     );
   }
 
