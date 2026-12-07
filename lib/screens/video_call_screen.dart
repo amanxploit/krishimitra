@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:livekit_client/livekit_client.dart';
@@ -8,8 +9,6 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 import '../services/livekit_token_service.dart';
 import '../theme/app_theme.dart';
 
-/// Agent / Video Call screen.
-/// Connects to LiveKit room for video/audio call with AI agent.
 class VideoCallScreen extends StatefulWidget {
   const VideoCallScreen({Key? key}) : super(key: key);
 
@@ -24,7 +23,7 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
   bool _callEndedByUser = false;
 
   String _agentName = 'KrishiMitra Agent';
-  String _agentStatus = 'Connecting...';
+  String _agentStatus = 'Available';
   bool _agentAvailable = true;
 
   int _callDuration = 0;
@@ -34,9 +33,9 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
 
   Room? _room;
   RemoteParticipant? _remoteParticipant;
+  RemoteVideoTrack? _remoteVideoTrack;
   LocalVideoTrack? _localVideoTrack;
   LocalAudioTrack? _localAudioTrack;
-  RemoteVideoTrack? _remoteVideoTrack;
 
   EventsListener<RoomEvent>? _listener;
 
@@ -58,11 +57,11 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
   }
 
   void _checkAgentAvailability() async {
-    await Future.delayed(const Duration(seconds: 2));
+    await Future.delayed(const Duration(seconds: 1));
     if (!mounted) return;
     setState(() {
       _agentAvailable = true;
-      _agentStatus = 'Agent Server Running';
+      _agentStatus = 'Online';
     });
   }
 
@@ -93,9 +92,8 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
         _isDemoMode = true;
         _isConnected = true;
         _isCalling = false;
-        _agentName = 'Demo Agent';
-        _agentStatus = 'Demo Mode (No LiveKit Connection)';
       });
+      _startDurationTimer();
     }
   }
 
@@ -137,6 +135,13 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
               : 'Agriculture Expert';
           _agentStatus = 'Connected';
         });
+        for (final publication in participant.trackPublications.values) {
+          if (publication.track is RemoteVideoTrack) {
+            setState(() {
+              _remoteVideoTrack = publication.track as RemoteVideoTrack;
+            });
+          }
+        }
       });
 
       _listener!.on<ParticipantDisconnectedEvent>((event) {
@@ -200,7 +205,6 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
         _isDemoMode = true;
         _isConnected = true;
         _isCalling = false;
-        _errorMessage = e.toString();
       });
       _startDurationTimer();
     }
@@ -209,6 +213,16 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
   Future<void> _requestPermissions() async {
     await Permission.camera.request();
     await Permission.microphone.request();
+  }
+
+  Future<void> _simulateCallConnection() async {
+    await Future.delayed(const Duration(seconds: 3));
+    if (!mounted) return;
+    setState(() {
+      _isCalling = false;
+      _isConnected = true;
+    });
+    _startDurationTimer();
   }
 
   void _startDurationTimer() {
@@ -280,6 +294,18 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
             icon: const Icon(Icons.arrow_back),
             onPressed: _isConnected ? () => _showEndConfirm() : () => Navigator.pop(context),
           ),
+          actions: [
+            if (_isConnected && _isDemoMode)
+              const Padding(
+                padding: EdgeInsets.only(right: 12),
+                child: Chip(
+                  label: Text('Demo',
+                      style: TextStyle(fontSize: 11, color: Colors.white)),
+                  backgroundColor: Colors.orange,
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+              ),
+          ],
         ),
         body: Column(
           children: [
@@ -457,7 +483,7 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
         ),
         const SizedBox(height: 24),
         Text(
-          'Connecting to $_agentName...',
+          _isDemoMode ? 'Starting demo call…' : 'Connecting to $_agentName...',
           style: const TextStyle(
             fontSize: 18,
             fontWeight: FontWeight.w700,
@@ -518,7 +544,7 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
                     children: [
                       Icon(Icons.videocam_off, size: 64, color: Colors.white38),
                       SizedBox(height: 12),
-                      Text('Waiting for agent video…',
+                      Text('Agent connected (audio only)',
                           style: TextStyle(color: Colors.white38)),
                     ],
                   ),
