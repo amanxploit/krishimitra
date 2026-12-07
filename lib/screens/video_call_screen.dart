@@ -9,8 +9,7 @@ import '../services/livekit_token_service.dart';
 import '../theme/app_theme.dart';
 
 /// Agent / Video Call screen.
-/// Video call with agriculture agent via LiveKit.
-/// Note: Text chat not supported in livekit_client 2.15.0 - use video/audio only.
+/// Connects to LiveKit room for video/audio call with AI agent.
 class VideoCallScreen extends StatefulWidget {
   const VideoCallScreen({Key? key}) : super(key: key);
 
@@ -19,34 +18,28 @@ class VideoCallScreen extends StatefulWidget {
 }
 
 class _VideoCallScreenState extends State<VideoCallScreen> {
-  // Call state
   bool _isCalling = false;
   bool _isConnected = false;
   bool _isDemoMode = false;
   bool _callEndedByUser = false;
 
-  // Agent info
   String _agentName = 'KrishiMitra Agent';
-  String _agentStatus = 'Available';
+  String _agentStatus = 'Connecting...';
   bool _agentAvailable = true;
 
-  // Call controls
   int _callDuration = 0;
   bool _micOn = true;
   bool _cameraOn = true;
   Timer? _durationTimer;
 
-  // LiveKit
   Room? _room;
   RemoteParticipant? _remoteParticipant;
-  RemoteVideoTrack? _remoteVideoTrack;
   LocalVideoTrack? _localVideoTrack;
   LocalAudioTrack? _localAudioTrack;
+  RemoteVideoTrack? _remoteVideoTrack;
 
-  // Event listener
   EventsListener<RoomEvent>? _listener;
 
-  // Error
   String? _errorMessage;
 
   @override
@@ -65,11 +58,11 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
   }
 
   void _checkAgentAvailability() async {
-    await Future.delayed(const Duration(seconds: 1));
+    await Future.delayed(const Duration(seconds: 2));
     if (!mounted) return;
     setState(() {
       _agentAvailable = true;
-      _agentStatus = 'Online';
+      _agentStatus = 'Agent Server Running';
     });
   }
 
@@ -100,17 +93,16 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
         _isDemoMode = true;
         _isConnected = true;
         _isCalling = false;
+        _agentName = 'Demo Agent';
+        _agentStatus = 'Demo Mode (No LiveKit Connection)';
       });
-      _startDurationTimer();
     }
   }
 
   Future<void> _joinLiveKitRoom(String url, String token) async {
     try {
-      // Request permissions
       await _requestPermissions();
 
-      // Create local video and audio tracks
       final localVideoTrack = await LocalVideoTrack.createCameraTrack();
       final localAudioTrack = await LocalAudioTrack.create();
 
@@ -125,7 +117,6 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
       _localVideoTrack = localVideoTrack;
       _localAudioTrack = localAudioTrack;
 
-      // Set up event listener
       _listener = room.createListener();
 
       _listener!.on<RoomDisconnectedEvent>((event) {
@@ -144,6 +135,7 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
           _agentName = participant.identity.isNotEmpty
               ? participant.identity
               : 'Agriculture Expert';
+          _agentStatus = 'Connected';
         });
       });
 
@@ -169,19 +161,17 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
         }
       });
 
-      // Connect to the room
       await room.connect(url, token);
 
-      // Publish local tracks (video + audio)
       try {
         await room.localParticipant?.publishVideoTrack(localVideoTrack);
       } catch (e) {
-        debugPrint('Failed to publish video track: $e');
+        debugPrint('Failed to publish video: $e');
       }
       try {
         await room.localParticipant?.publishAudioTrack(localAudioTrack);
       } catch (e) {
-        debugPrint('Failed to publish audio track: $e');
+        debugPrint('Failed to publish audio: $e');
       }
 
       if (!mounted) return;
@@ -196,6 +186,7 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
         _isDemoMode = true;
         _isConnected = true;
         _isCalling = false;
+        _errorMessage = e.toString();
       });
       _startDurationTimer();
     }
@@ -204,16 +195,6 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
   Future<void> _requestPermissions() async {
     await Permission.camera.request();
     await Permission.microphone.request();
-  }
-
-  Future<void> _simulateCallConnection() async {
-    await Future.delayed(const Duration(seconds: 3));
-    if (!mounted) return;
-    setState(() {
-      _isCalling = false;
-      _isConnected = true;
-    });
-    _startDurationTimer();
   }
 
   void _startDurationTimer() {
@@ -285,18 +266,6 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
             icon: const Icon(Icons.arrow_back),
             onPressed: _isConnected ? () => _showEndConfirm() : () => Navigator.pop(context),
           ),
-          actions: [
-            if (_isConnected && _isDemoMode)
-              const Padding(
-                padding: EdgeInsets.only(right: 12),
-                child: Chip(
-                  label: Text('Demo',
-                      style: TextStyle(fontSize: 11, color: Colors.white)),
-                  backgroundColor: Colors.orange,
-                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-              ),
-          ],
         ),
         body: Column(
           children: [
@@ -474,7 +443,7 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
         ),
         const SizedBox(height: 24),
         Text(
-          _isDemoMode ? 'Starting demo call…' : 'Connecting to $_agentName...',
+          'Connecting to $_agentName...',
           style: const TextStyle(
             fontSize: 18,
             fontWeight: FontWeight.w700,
@@ -521,7 +490,6 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
         color: Colors.black,
         child: Stack(
           children: [
-            // Remote video (agent) - full screen background
             if (_remoteVideoTrack != null)
               VideoTrackRenderer(
                 _remoteVideoTrack!,
@@ -543,7 +511,6 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
                 ),
               ),
 
-            // Local video (self) - small overlay in bottom-right
             if (_localVideoTrack != null)
               Positioned(
                 bottom: 120,
@@ -569,7 +536,6 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
                 ),
               ),
 
-            // Call info overlay
             Positioned(
               bottom: 80,
               left: 0,
@@ -605,7 +571,6 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
               ),
             ),
 
-            // Call duration overlay
             Positioned(
               bottom: 40,
               left: 0,
