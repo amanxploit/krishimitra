@@ -47,6 +47,7 @@ dependencies:
   http: ^1.2.0
   wakelock_plus: ^1.2.8   # keeps the screen on during a call
   fl_chart: ^0.69.0       # sensor data charts
+  just_audio: ^0.9.35     # alert sound for sensor warnings
 
 dev_dependencies:
   flutter_test:

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:http/http.dart' as http;
+import 'package:just_audio/just_audio.dart';
 import '../theme/app_theme.dart';
 
 class SensorDashboardScreen extends StatefulWidget {
@@ -19,6 +20,10 @@ class _SensorDashboardScreenState extends State<SensorDashboardScreen> {
   String? _errorMessage;
   Timer? _refreshTimer;
 
+  // Audio player for alert sounds
+  final AudioPlayer _audioPlayer = AudioPlayer();
+  bool _soundAlertsEnabled = true;
+
   // Chart data points
   List<FlSpot> _soilPoints = [];
   List<FlSpot> _tempPoints = [];
@@ -34,6 +39,7 @@ class _SensorDashboardScreenState extends State<SensorDashboardScreen> {
   @override
   void dispose() {
     _refreshTimer?.cancel();
+    _audioPlayer.dispose();
     super.dispose();
   }
 
@@ -41,6 +47,40 @@ class _SensorDashboardScreenState extends State<SensorDashboardScreen> {
     _refreshTimer = Timer.periodic(const Duration(seconds: 5), (_) {
       _fetchSensorData();
     });
+  }
+
+  /// Play alert sound when critical sensor conditions are detected
+  Future<void> _playAlertSound() async {
+    if (!_soundAlertsEnabled) return;
+    try {
+      await _audioPlayer.setUrl(
+        'https://actions.google.com/sounds/v1/alarms/beep_short.ogg',
+      );
+      await _audioPlayer.play();
+    } catch (e) {
+      // Silently fail if sound can't play
+    }
+  }
+
+  /// Check if any alert condition is met and play sound
+  void _checkAlertConditions(Map<String, dynamic> data) {
+    final soil = data['soil_percent'] ?? 50;
+    final temp = data['temperature'] ?? 25;
+    final humidity = data['humidity'] ?? 50;
+    final obstacle = data['obstacle_detected'] ?? false;
+    final distance = data['distance_cm'] ?? -1.0;
+
+    bool shouldAlert = false;
+
+    if (soil < 30) shouldAlert = true; // Soil dry
+    if (temp > 35) shouldAlert = true; // High temperature
+    if (humidity > 85) shouldAlert = true; // High humidity
+    if (obstacle) shouldAlert = true; // Object detected
+    if (distance >= 0 && distance < 15) shouldAlert = true; // Object close
+
+    if (shouldAlert) {
+      _playAlertSound();
+    }
   }
 
   Future<void> _fetchSensorData() async {
@@ -57,6 +97,11 @@ class _SensorDashboardScreenState extends State<SensorDashboardScreen> {
           _isLoading = false;
           _errorMessage = null;
           _updateChartData();
+
+          // Play alert sound if conditions warrant
+          if (_latestData != null) {
+            _checkAlertConditions(_latestData!);
+          }
         });
       } else {
         if (_isLoading) {
@@ -340,6 +385,30 @@ class _SensorDashboardScreenState extends State<SensorDashboardScreen> {
     );
   }
 
+  Widget _buildErrorView() {
+    return Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          const Icon(Icons.sensors_off, size: 64, color: AppColors.danger),
+          const SizedBox(height: 16),
+          Text(
+            'Sensor Data Unavailable',
+            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: AppColors.danger),
+          ),
+          const SizedBox(height: 8),
+          Text(_errorMessage!, style: TextStyle(color: AppColors.muted)),
+          const SizedBox(height: 20),
+          ElevatedButton(
+            onPressed: _fetchSensorData,
+            style: ElevatedButton.styleFrom(backgroundColor: AppColors.primary),
+            child: const Text('Try Again'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return AppTheme.wrap(
@@ -390,30 +459,6 @@ class _SensorDashboardScreenState extends State<SensorDashboardScreen> {
             : _errorMessage != null
                 ? _buildErrorView()
                 : _buildDashboard(),
-      ),
-    );
-  }
-
-  Widget _buildErrorView() {
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          const Icon(Icons.sensors_off, size: 64, color: AppColors.danger),
-          const SizedBox(height: 16),
-          Text(
-            'Sensor Data Unavailable',
-            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: AppColors.danger),
-          ),
-          const SizedBox(height: 8),
-          Text(_errorMessage!, style: TextStyle(color: AppColors.muted)),
-          const SizedBox(height: 20),
-          ElevatedButton(
-            onPressed: _fetchSensorData,
-            style: ElevatedButton.styleFrom(backgroundColor: AppColors.primary),
-            child: const Text('Try Again'),
-          ),
-        ],
       ),
     );
   }
@@ -486,6 +531,12 @@ class _SensorDashboardScreenState extends State<SensorDashboardScreen> {
                             ),
                           ],
                         ),
+                      ),
+                      // Sound toggle switch
+                      Switch(
+                        value: _soundAlertsEnabled,
+                        onChanged: (val) => setState(() => _soundAlertsEnabled = val),
+                        activeColor: AppColors.primary,
                       ),
                     ],
                   ),
