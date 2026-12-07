@@ -103,7 +103,7 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
 
       final localVideoTrack = await LocalVideoTrack.createCameraTrack();
       final localAudioTrack = await LocalAudioTrack.create();
-
+      await localAudioTrack.startCapture();
       if (!mounted) {
         await localVideoTrack.dispose();
         await localAudioTrack.dispose();

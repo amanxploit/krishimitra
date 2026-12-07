@@ -43,7 +43,7 @@ dependencies:
   google_generative_ai: ^0.4.7
   flutter_dotenv: ^5.1.0
   permission_handler: ^11.3.0
-  livekit_client: ^2.3.0
+  livekit_client: 2.15.0   # audio publishing fix for Android
   http: ^1.2.0
   wakelock_plus: ^1.2.8   # keeps the screen on during a call
   fl_chart: ^0.69.0       # sensor data charts
