@@ -9,9 +9,8 @@ import '../services/livekit_token_service.dart';
 import '../theme/app_theme.dart';
 
 /// Agent / Video Call screen.
-/// Connects the farmer with an agriculture expert via LiveKit video call.
-/// Supports text chat with AI agent in demo mode (LiveKit data messaging
-/// not available in livekit_client 2.15.0).
+/// Video call with agriculture agent via LiveKit.
+/// Note: Text chat not supported in livekit_client 2.15.0 - use video/audio only.
 class VideoCallScreen extends StatefulWidget {
   const VideoCallScreen({Key? key}) : super(key: key);
 
@@ -23,7 +22,7 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
   // Call state
   bool _isCalling = false;
   bool _isConnected = false;
-  bool _isDemoMode = true; // Start in demo mode since LiveKit data msg not available
+  bool _isDemoMode = false;
   bool _callEndedByUser = false;
 
   // Agent info
@@ -44,10 +43,6 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
   LocalVideoTrack? _localVideoTrack;
   LocalAudioTrack? _localAudioTrack;
 
-  // Chat
-  final List<Map<String, String>> _messages = [];
-  final TextEditingController _messageController = TextEditingController();
-
   // Event listener
   EventsListener<RoomEvent>? _listener;
 
@@ -58,9 +53,6 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
   void initState() {
     super.initState();
     _checkAgentAvailability();
-    _addAgentMessage(
-      'Namaste! Main KrishiMitra Agent bol raha hoon. Main aapke kisi bhi krishi sambandhi sawal ka jawab de sakta hoon. Kripya apna sawal likhein.',
-    );
   }
 
   @override
@@ -69,7 +61,6 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
     _listener?.cancelAll();
     _leaveCall();
     WakelockPlus.disable();
-    _messageController.dispose();
     super.dispose();
   }
 
@@ -110,7 +101,6 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
         _isConnected = true;
         _isCalling = false;
       });
-      _addSystemMessage('Demo mode - connect to LiveKit for real agent video');
       _startDurationTimer();
     }
   }
@@ -155,7 +145,6 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
               ? participant.identity
               : 'Agriculture Expert';
         });
-        _addSystemMessage('${_agentName} joined the call');
       });
 
       _listener!.on<ParticipantDisconnectedEvent>((event) {
@@ -183,7 +172,7 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
       // Connect to the room
       await room.connect(url, token);
 
-      // Publish local tracks
+      // Publish local tracks (video + audio)
       try {
         await room.localParticipant?.publishVideoTrack(localVideoTrack);
       } catch (e) {
@@ -201,7 +190,6 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
         _isConnected = true;
       });
       _startDurationTimer();
-      _addSystemMessage('Connected to LiveKit room');
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -209,7 +197,6 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
         _isConnected = true;
         _isCalling = false;
       });
-      _addSystemMessage('Demo mode - LiveKit connection failed');
       _startDurationTimer();
     }
   }
@@ -227,9 +214,6 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
       _isConnected = true;
     });
     _startDurationTimer();
-    _addAgentMessage(
-      'Namaste! Main KrishiMitra Agent bol raha hoon. Main aapke kisi bhi krishi sambandhi sawal ka jawab de sakta hoon.',
-    );
   }
 
   void _startDurationTimer() {
@@ -277,137 +261,10 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
     _room?.localParticipant?.setCameraEnabled(_cameraOn);
   }
 
-  void _addSystemMessage(String text) {
-    setState(() {
-      _messages.add({'sender': 'System', 'text': text, 'type': 'system'});
-    });
-  }
-
-  void _addAgentMessage(String text) {
-    setState(() {
-      _messages.add({'sender': 'KrishiMitra Agent', 'text': text, 'type': 'agent'});
-    });
-  }
-
-  void _addChatMessage(String sender, String text, bool isMe) {
-    setState(() {
-      _messages.add({
-        'sender': sender,
-        'text': text,
-        'type': isMe ? 'me' : 'agent',
-      });
-    });
-  }
-
-  void _sendMessage() {
-    final text = _messageController.text.trim();
-    if (text.isEmpty) return;
-
-    _messageController.clear();
-    _addChatMessage('You', text, true);
-
-    // Agent responds with smart agriculture knowledge
-    Future.delayed(const Duration(milliseconds: 800), () {
-      if (mounted) {
-        _addAgentMessage(_getAgentResponse(text));
-      }
-    });
-  }
-
-  String _getAgentResponse(String message) {
-    final msg = message.toLowerCase();
-
-    // Greetings
-    if (msg.contains('namaste') ||
-        msg.contains('hello') ||
-        msg.contains('hi') ||
-        msg.contains('namaskar')) {
-      return 'Namaste! Main KrishiMitra Agent hoon. Main aapke kisi bhi krishi sambandhi sawal ka jawab de sakta hoon. Aapke kiske bare mein jaanna chahte hain?';
-    }
-
-    // Soil
-    if (msg.contains('soil') ||
-        msg.contains('मिट्टी') ||
-        msg.contains('नमी') ||
-        msg.contains('water') ||
-        msg.contains('पानी') ||
-        msg.contains('irrigation') ||
-        msg.contains('सिंचाई') ||
-        msg.contains('dry') ||
-        msg.contains('सूखी')) {
-      return 'Mitti ki nami ke baare mein jaanne ke liye, aap sensor dashboard check karein. Wahan aapko real-time soil moisture percentage milegi. Agar mitti suki hai (<30%), toh kripya apne khet ko seene.dain.';
-    }
-
-    // Weather
-    if (msg.contains('weather') ||
-        msg.contains('मौसम') ||
-        msg.contains('temperature') ||
-        msg.contains('तापमान') ||
-        msg.contains('rain') ||
-        msg.contains('बारिश') ||
-        msg.contains('hot') ||
-        msg.contains('garmi')) {
-      return 'Mausam ki jankari ke liye, aap home screen par real-time weather check karein. Wahan aapko temperature, humidity, aur conditions milengi.';
-    }
-
-    // Market prices
-    if (msg.contains('price') ||
-        msg.contains('कीमत') ||
-        msg.contains('market') ||
-        msg.contains('मंडी') ||
-        msg.contains('crop') ||
-        msg.contains('फसल') ||
-        msg.contains('rate') ||
-        msg.contains('दाम')) {
-      return 'Fasal ki keematon ke liye, aap market prices screen check karein. Wahan aapko real-time mandi bhav milega.';
-    }
-
-    // Farming tips
-    if (msg.contains('tips') ||
-        msg.contains('सलाह') ||
-        msg.contains('advice') ||
-        msg.contains('सुझाव') ||
-        msg.contains('help') ||
-        msg.contains('मदद')) {
-      return 'Krishi tips ke liye, aap farming tips screen check karein. Wahan aapko soil health, water management, crop protection, aur government schemes ki tips milegi.';
-    }
-
-    // Plant disease
-    if (msg.contains('disease') ||
-        msg.contains('बीमारी') ||
-        msg.contains('pest') ||
-        msg.contains('कीट') ||
-        msg.contains('check crop') ||
-        msg.contains('पत्ता')) {
-      return 'Plant disease check karne ke liye, aap "Check crop" screen par jaayein. Wahan aap leaf ka photo uthaakar AI se treatment advice le sakte hain.';
-    }
-
-    // Agent introduction
-    if (msg.contains('who are you') ||
-        msg.contains('आप कौन हैं') ||
-        msg.contains('agent') ||
-        msg.contains('एजेंट')) {
-      return 'Main KrishiMitra AI Agent hoon. Main aapko krishi se sambandhi jankari de sakta hoon jaise soil moisture, weather, market prices, aur farming tips.';
-    }
-
-    // Thank you
-    if (msg.contains('thank') ||
-        msg.contains('धन्यवाद') ||
-        msg.contains('thanks') ||
-        msg.contains('शुक्रिया')) {
-      return 'Dhanyawad! Main hamesha aapki krishi sambandhi madad ke liye taiyar hoon.';
-    }
-
-    // Goodbye
-    if (msg.contains('bye') ||
-        msg.contains('अलविदा') ||
-        msg.contains('goodbye') ||
-        msg.contains('चलो')) {
-      return 'Alvida! Phir milenge. KrishiMitra app use karne ke liye dhanyawad.';
-    }
-
-    // Default response
-    return 'Main samajh nahi paya. Kripya isse alawa sawal poochein jaise: "Soil moisture kaisa hai?", "Weather kaisa hai?", "Market price kya hai?", ya "Krishi tips dein."';
+  String _formatDuration(int seconds) {
+    final m = seconds ~/ 60;
+    final s = seconds % 60;
+    return '${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
   }
 
   @override
@@ -439,19 +296,13 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
                   materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
               ),
-            if (_isConnected)
-              Switch(
-                value: _soundAlertsEnabled,
-                onChanged: (_) => _toggleSound(),
-                activeColor: AppColors.primary,
-              ),
           ],
         ),
         body: Column(
           children: [
             Expanded(
               child: _isConnected
-                  ? _chatView()
+                  ? _videoCallView()
                   : _isCalling
                       ? _connectingView()
                       : _idleView(),
@@ -548,7 +399,7 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
           ),
           const SizedBox(height: 40),
           const Text(
-            'Start a chat or video call with an agriculture expert.\nGet real-time advice on your crops.',
+            'Start a video call with an agriculture expert.\nGet real-time advice on your crops.',
             textAlign: TextAlign.center,
             style: TextStyle(
               color: Colors.white70,
@@ -581,7 +432,7 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
               onPressed: _agentAvailable ? _startCall : null,
               icon: const Icon(Icons.video_call_rounded, size: 24),
               label: const Text(
-                'Start Chat / Video Call',
+                'Start Video Call',
                 style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
               ),
               style: FilledButton.styleFrom(
@@ -663,135 +514,114 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
     );
   }
 
-  Widget _chatView() {
-    return Column(
-      children: [
-        // Chat messages list
-        Expanded(
-          child: _messages.isEmpty
-              ? const Center(
-                  child: Text(
-                    'No messages yet. Start a conversation!',
-                    style: TextStyle(color: Colors.white70),
+  Widget _videoCallView() {
+    return Expanded(
+      child: Container(
+        width: double.infinity,
+        color: Colors.black,
+        child: Stack(
+          children: [
+            // Remote video (agent) - full screen background
+            if (_remoteVideoTrack != null)
+              VideoTrackRenderer(
+                _remoteVideoTrack!,
+                fit: VideoViewFit.cover,
+              )
+            else
+              Container(
+                color: Colors.black,
+                child: const Center(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(Icons.videocam_off, size: 64, color: Colors.white38),
+                      SizedBox(height: 12),
+                      Text('Waiting for agent video…',
+                          style: TextStyle(color: Colors.white38)),
+                    ],
                   ),
-                )
-              : ListView.builder(
-                  reverse: true,
-                  padding: const EdgeInsets.all(12),
-                  itemCount: _messages.length,
-                  itemBuilder: (context, index) {
-                    final msg = _messages[_messages.length - 1 - index];
-                    final isMe = msg['type'] == 'me';
-                    final isAgent = msg['type'] == 'agent';
-                    final isSystem = msg['type'] == 'system';
+                ),
+              ),
 
-                    return Align(
-                      alignment: isMe
-                          ? Alignment.centerRight
-                          : Alignment.centerLeft,
-                      child: Container(
-                        margin: const EdgeInsets.symmetric(
-                          vertical: 4,
-                          horizontal: 8,
-                        ),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 8,
-                        ),
-                        constraints: BoxConstraints(
-                          maxWidth: MediaQuery.of(context).size.width * 0.80,
-                        ),
-                        decoration: BoxDecoration(
-                          color: isMe
-                              ? AppColors.primary
-                              : isAgent
-                                  ? AppColors.deep
-                                  : Colors.grey[800],
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            if (!isMe) ...[
-                              Text(
-                                msg['sender'] ?? '',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
-                                  color: isAgent
-                                      ? AppColors.gold
-                                      : Colors.grey[400],
-                                ),
-                              ),
-                              const SizedBox(height: 2),
-                            ],
-                            Text(
-                              msg['text'] ?? '',
-                              style: const TextStyle(
-                                fontSize: 14,
-                                color: Colors.white,
-                              ),
-                            ),
-                          ],
+            // Local video (self) - small overlay in bottom-right
+            if (_localVideoTrack != null)
+              Positioned(
+                bottom: 120,
+                right: 16,
+                child: Container(
+                  width: 120,
+                  height: 160,
+                  decoration: BoxDecoration(
+                    color: Colors.black.withOpacity(0.3),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: _cameraOn ? Colors.green : Colors.grey,
+                      width: 2,
+                    ),
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(14),
+                    child: VideoTrackRenderer(
+                      _localVideoTrack!,
+                      fit: VideoViewFit.cover,
+                    ),
+                  ),
+                ),
+              ),
+
+            // Call info overlay
+            Positioned(
+              bottom: 80,
+              left: 0,
+              right: 0,
+              child: Column(
+                children: [
+                  Text(
+                    _agentName,
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                      color: Colors.white,
+                    ),
+                  ),
+                  if (_isDemoMode)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: Colors.orange.withOpacity(0.2),
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(color: Colors.orange),
+                      ),
+                      child: const Text(
+                        'Demo mode - no AI voice',
+                        style: TextStyle(
+                          color: Colors.orange,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
                         ),
                       ),
-                    );
-                  },
-                ),
-        ),
-        // Message input
-        Container(
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: Colors.black.withOpacity(0.3),
-            border: Border(top: BorderSide(color: Colors.white12)),
-          ),
-          child: Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _messageController,
-                  style: const TextStyle(color: Colors.white),
-                  decoration: InputDecoration(
-                    hintText: 'Type your question in Hindi or English...',
-                    hintStyle: TextStyle(color: Colors.white54),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(24),
-                      borderSide: BorderSide(color: Colors.white24),
                     ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(24),
-                      borderSide: BorderSide(color: Colors.white24),
-                    ),
-                    focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(24),
-                      borderSide: BorderSide(color: AppColors.primary),
-                    ),
-                    filled: true,
-                    fillColor: Colors.white.withOpacity(0.05),
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 10,
-                    ),
-                  ),
-                  onSubmitted: (_) => _sendMessage(),
+                ],
+              ),
+            ),
+
+            // Call duration overlay
+            Positioned(
+              bottom: 40,
+              left: 0,
+              right: 0,
+              child: Text(
+                _formatDuration(_callDuration),
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.gold,
                 ),
               ),
-              const SizedBox(width: 8),
-              Container(
-                decoration: BoxDecoration(
-                  color: AppColors.primary,
-                  borderRadius: BorderRadius.circular(24),
-                ),
-                child: IconButton(
-                  icon: const Icon(Icons.send, color: Colors.white),
-                  onPressed: _sendMessage,
-                ),
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
-      ],
+      ),
     );
   }
 
@@ -807,14 +637,14 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
           active: !_micOn,
           onPressed: _toggleMic,
         ),
-        const SizedBox(width: 16),
+        const SizedBox(width: 24),
         _controlButton(
           icon: _cameraOn ? Icons.videocam_rounded : Icons.videocam_off_rounded,
           label: _cameraOn ? 'Cam Off' : 'Cam On',
           active: !_cameraOn,
           onPressed: _toggleCamera,
         ),
-        const SizedBox(width: 16),
+        const SizedBox(width: 24),
         _controlButton(
           icon: Icons.call_end,
           label: 'End Call',
@@ -862,10 +692,4 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
       ],
     );
   }
-
-  void _toggleSound() {
-    // Placeholder for sound toggle
-  }
-
-  bool _soundAlertsEnabled = true;
 }
