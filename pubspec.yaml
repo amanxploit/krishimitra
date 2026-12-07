@@ -46,6 +46,7 @@ dependencies:
   livekit_client: ^2.3.0
   http: ^1.2.0
   wakelock_plus: ^1.2.8   # keeps the screen on during a call
+  fl_chart: ^0.69.0       # sensor data charts
 
 dev_dependencies:
   flutter_test:
