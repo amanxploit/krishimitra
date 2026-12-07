@@ -102,11 +102,18 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
       await _requestPermissions();
 
       final localVideoTrack = await LocalVideoTrack.createCameraTrack();
-      final localAudioTrack = await LocalAudioTrack.create();
-      await localAudioTrack.startCapture();
+      LocalAudioTrack? localAudioTrack;
+      try {
+        localAudioTrack = await LocalAudioTrack.create();
+        await localAudioTrack.startCapture();
+        debugPrint('Local audio track created and started');
+      } catch (e) {
+        debugPrint('Failed to create/start audio track: $e');
+      }
+
       if (!mounted) {
         await localVideoTrack.dispose();
-        await localAudioTrack.dispose();
+        await localAudioTrack?.dispose();
         return;
       }
 
@@ -188,7 +195,7 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
         debugPrint('Failed to publish video: $e');
       }
       try {
-        await room.localParticipant?.publishAudioTrack(localAudioTrack);
+        await room.localParticipant?.publishAudioTrack(localAudioTrack!);
       } catch (e) {
         debugPrint('Failed to publish audio: $e');
       }
