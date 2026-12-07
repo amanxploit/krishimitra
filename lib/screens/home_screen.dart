@@ -10,6 +10,7 @@ import 'farming_tips_screen.dart';
 import 'market_price_screen.dart';
 import 'plant_diagnosis_screen.dart';
 import 'video_call_screen.dart';
+import 'sensor_dashboard_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({Key? key}) : super(key: key);
@@ -20,7 +21,7 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   int _index = 0;
-  final Set<int> _visited = {0, 1, 2, 3, 4};
+  final Set<int> _visited = {0, 1, 2, 3, 4, 5};
 
   void _go(int i) => setState(() {
         _index = i;
@@ -38,8 +39,12 @@ class _HomeScreenState extends State<HomeScreen> {
         return const MarketPriceScreen();
       case 3:
         return const FarmingTipsScreen();
-      default:
+      case 4:
         return const VideoCallScreen();
+      case 5:
+        return const SensorDashboardScreen();
+      default:
+        return const SizedBox.shrink();
     }
   }
 
@@ -76,7 +81,7 @@ class _HomeScreenState extends State<HomeScreen> {
         child: Scaffold(
           body: IndexedStack(
             index: _index,
-            children: List.generate(5, _page),
+            children: List.generate(6, _page),
           ),
           bottomNavigationBar: NavigationBar(
             selectedIndex: _index,
@@ -106,6 +111,11 @@ class _HomeScreenState extends State<HomeScreen> {
                 icon: Icon(Icons.person_outline_rounded),
                 selectedIcon: Icon(Icons.person_rounded, color: AppColors.primary),
                 label: 'Agent',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.sensors_outlined),
+                selectedIcon: Icon(Icons.sensors_rounded, color: AppColors.primary),
+                label: 'Sensors',
               ),
             ],
           ),
