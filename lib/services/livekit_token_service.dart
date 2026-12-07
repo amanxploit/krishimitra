@@ -17,14 +17,14 @@ class CallException implements Exception {
   String toString() => message;
 }
 
-/// LiveKit Cloud sandbox token server - generates access tokens for video calls.
-/// Uses the public sandbox endpoint so no local backend is required.
+/// LiveKit Cloud token server - generates access tokens for video calls.
+/// Uses the local token server running on your PC.
 class LiveKitTokenService {
-  /// Sandbox token server from LiveKit Cloud.
-  static const String endpoint = 'https://test-26g97e.sandbox.livekit.io/token';
+  /// Local token server endpoint (your PC).
+  static const String endpoint = 'http://192.168.0.108:8000/token';
 
-  /// LiveKit Cloud WebSocket URL for the sandbox.
-  static const String livekitUrl = 'wss://test-26g97e.sandbox.livekit.io';
+  /// LiveKit Cloud WebSocket URL.
+  static const String livekitUrl = 'wss://test-2txq5w2v.livekit.cloud';
 
   static Future<CallCredentials> fetch({
     required String identity,
