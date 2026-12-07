@@ -3,8 +3,10 @@ import os
 import asyncio
 from dotenv import load_dotenv
 
-from livekit import agents, rtc, api
-from livekit.agents import JobContext, cli
+from livekit import rtc
+from livekit.agents import JobContext
+from livekit.agents.worker import WorkerOptions
+from livekit.agents.cli.cli import run_app
 
 logger = logging.getLogger("agent-krishimitra-call")
 
@@ -28,7 +30,7 @@ async def entrypoint(ctx: JobContext):
 
     # Send welcome message to the room
     await ctx.room.local_participant.publish_data(
-        "Namaste! Main KrishiMitra Agent bol raha hoon. Main aapke kisi bhi krishi sambandhi sawal ka jawab de sakta hoon. Aapke kiske bare mein jaanna chahte hain?",
+        "Namaste! Main KrishiMitra Agent bol raha hoon. Main aapke kisi bhi krishi sambandhi sawal ka jawab de sakta hoon.",
         reliable=True,
     )
 
@@ -41,10 +43,10 @@ async def entrypoint(ctx: JobContext):
         try:
             message = data.data.decode("utf-8")
             logger.info(f"Received message: {message}")
-            
+
             # Simple response based on keywords
             response = _get_response(message)
-            
+
             await ctx.room.local_participant.publish_data(
                 response,
                 reliable=True,
@@ -54,7 +56,7 @@ async def entrypoint(ctx: JobContext):
 
     def _get_response(message: str) -> str:
         msg = message.lower()
-        
+
         if any(word in msg for word in ["namaste", "hello", "hi", "कृषि"]):
             return "Namaste! Main KrishiMitra Agent hoon. Main aapke kisi bhi krishi sambandhi sawal ka jawab de sakta hoon."
         elif any(word in msg for word in ["soil", "मिट्टी", "नमी", "water", "पानी", "irrigation", "सिंचाई"]):
@@ -72,8 +74,8 @@ async def entrypoint(ctx: JobContext):
 
 
 if __name__ == "__main__":
-    cli.run_app(
-        cli.WorkerOptions(
+    run_app(
+        WorkerOptions(
             entrypoint_fnc=entrypoint,
         ),
     )
