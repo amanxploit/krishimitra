@@ -161,6 +161,20 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
         }
       });
 
+      _listener!.on<TrackPublishedEvent>((event) {
+        if (!mounted) return;
+        final publication = event.publication;
+        final participant = event.participant;
+        final localIdentity = room.localParticipant?.identity;
+        if (participant.identity != localIdentity &&
+            publication.track is RemoteVideoTrack) {
+          setState(() {
+            _remoteVideoTrack = publication.track as RemoteVideoTrack;
+            _remoteParticipant = participant;
+          });
+        }
+      });
+
       await room.connect(url, token);
 
       try {
