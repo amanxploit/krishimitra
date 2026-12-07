@@ -10,7 +10,8 @@ import '../theme/app_theme.dart';
 
 /// Agent / Video Call screen.
 /// Connects the farmer with an agriculture expert via LiveKit video call.
-/// Falls back to a working demo mode when the backend token server is not configured.
+/// Supports text chat with AI agent via demo mode (LiveKit data messaging
+/// not available in livekit_client 2.15.0).
 class VideoCallScreen extends StatefulWidget {
   const VideoCallScreen({Key? key}) : super(key: key);
 
@@ -26,8 +27,7 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
   bool _callEndedByUser = false;
 
   // Agent info
-  String _agentName = 'Ramesh Verma';
-  String _agentSpecialty = 'Crop Protection Specialist';
+  String _agentName = 'KrishiMitra Agent';
   String _agentStatus = 'Available';
   bool _agentAvailable = true;
 
@@ -35,15 +35,18 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
   int _callDuration = 0;
   bool _micOn = true;
   bool _cameraOn = true;
-  bool _speakerOn = true;
   Timer? _durationTimer;
 
   // LiveKit
   Room? _room;
   RemoteParticipant? _remoteParticipant;
+  RemoteVideoTrack? _remoteVideoTrack;
   LocalVideoTrack? _localVideoTrack;
   LocalAudioTrack? _localAudioTrack;
-  RemoteVideoTrack? _remoteVideoTrack;
+
+  // Chat (demo mode)
+  final List<Map<String, String>> _messages = [];
+  final TextEditingController _messageController = TextEditingController();
 
   // Event listener
   EventsListener<RoomEvent>? _listener;
@@ -55,6 +58,9 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
   void initState() {
     super.initState();
     _checkAgentAvailability();
+    _addAgentMessage(
+      'Namaste! Main KrishiMitra Agent bol raha hoon. Main aapke kisi bhi krishi sambandhi sawal ka jawab de sakta hoon.',
+    );
   }
 
   @override
@@ -63,10 +69,11 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
     _listener?.cancelAll();
     _leaveCall();
     WakelockPlus.disable();
+    _messageController.dispose();
     super.dispose();
   }
 
-  Future<void> _checkAgentAvailability() async {
+  void _checkAgentAvailability() async {
     await Future.delayed(const Duration(seconds: 1));
     if (!mounted) return;
     setState(() {
@@ -100,8 +107,11 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
       if (!mounted) return;
       setState(() {
         _isDemoMode = true;
+        _isConnected = true;
+        _isCalling = false;
       });
-      await _simulateCallConnection();
+      _addSystemMessage('Demo mode - connect to LiveKit for real agent');
+      _startDurationTimer();
     }
   }
 
@@ -125,7 +135,7 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
       _localVideoTrack = localVideoTrack;
       _localAudioTrack = localAudioTrack;
 
-      // Set up event listener using the correct API
+      // Set up event listener
       _listener = room.createListener();
 
       _listener!.on<RoomDisconnectedEvent>((event) {
@@ -145,6 +155,7 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
               ? participant.identity
               : 'Agriculture Expert';
         });
+        _addSystemMessage('${_agentName} joined the call');
       });
 
       _listener!.on<ParticipantDisconnectedEvent>((event) {
@@ -172,7 +183,7 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
       // Connect to the room
       await room.connect(url, token);
 
-      // Publish local tracks (this enables video + audio)
+      // Publish local tracks
       try {
         await room.localParticipant?.publishVideoTrack(localVideoTrack);
       } catch (e) {
@@ -190,25 +201,22 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
         _isConnected = true;
       });
       _startDurationTimer();
-      await WakelockPlus.enable();
+      _addSystemMessage('Connected to LiveKit room');
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _isDemoMode = true;
-        _errorMessage = null;
+        _isConnected = true;
+        _isCalling = false;
       });
-      await _simulateCallConnection();
+      _addSystemMessage('Demo mode - LiveKit connection failed');
+      _startDurationTimer();
     }
   }
 
   Future<void> _requestPermissions() async {
-    final cameraStatus = await Permission.camera.request();
-    final micStatus = await Permission.microphone.request();
-
-    if (cameraStatus.isPermanentlyDenied || micStatus.isPermanentlyDenied) {
-      if (!mounted) return;
-      openAppSettings();
-    }
+    await Permission.camera.request();
+    await Permission.microphone.request();
   }
 
   Future<void> _simulateCallConnection() async {
@@ -219,7 +227,9 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
       _isConnected = true;
     });
     _startDurationTimer();
-    await WakelockPlus.enable();
+    _addAgentMessage(
+      'Namaste! Main KrishiMitra Agent bol raha hoon. Main aapke kisi bhi krishi sambandhi sawal ka jawab de sakta hoon.',
+    );
   }
 
   void _startDurationTimer() {
@@ -267,14 +277,63 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
     _room?.localParticipant?.setCameraEnabled(_cameraOn);
   }
 
-  void _toggleSpeaker() {
-    setState(() => _speakerOn = !_speakerOn);
+  void _addSystemMessage(String text) {
+    setState(() {
+      _messages.add({'sender': 'System', 'text': text, 'type': 'system'});
+    });
   }
 
-  String _formatDuration(int seconds) {
-    final m = seconds ~/ 60;
-    final s = seconds % 60;
-    return '${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
+  void _addAgentMessage(String text) {
+    setState(() {
+      _messages.add({'sender': 'Agent', 'text': text, 'type': 'agent'});
+    });
+  }
+
+  void _addChatMessage(String sender, String text, bool isMe) {
+    setState(() {
+      _messages.add({
+        'sender': sender,
+        'text': text,
+        'type': isMe ? 'me' : 'agent',
+      });
+    });
+  }
+
+  void _sendMessage() {
+    final text = _messageController.text.trim();
+    if (text.isEmpty) return;
+
+    _messageController.clear();
+    _addChatMessage('You', text, true);
+
+    // Auto-response from agent (simulated)
+    _addAgentMessage(_getAutoResponse(text));
+  }
+
+  String _getAutoResponse(String message) {
+    final msg = message.toLowerCase();
+    if (msg.contains('soil') ||
+        msg.contains('मिट्टी') ||
+        msg.contains('नमी') ||
+        msg.contains('water') ||
+        msg.contains('पानी') ||
+        msg.contains('irrigation')) {
+      return 'Mitti ki nami ke baare mein jaanne ke liye, aap sensor dashboard check karein.';
+    } else if (msg.contains('weather') ||
+        msg.contains('मौसम') ||
+        msg.contains('temperature')) {
+      return 'Mausam ki jankari ke liye, aap home screen par weather check karein.';
+    } else if (msg.contains('price') ||
+        msg.contains('कीमत') ||
+        msg.contains('market')) {
+      return 'Fasal ki keematon ke liye, aap market prices screen check karein.';
+    } else if (msg.contains('tips') || msg.contains('सलाह')) {
+      return 'Krishi tips ke liye, aap farming tips screen check karein.';
+    } else if (msg.contains('namaste') || msg.contains('hello')) {
+      return 'Namaste! Main KrishiMitra Agent hoon. Aapke kisi bhi krishi sambandhi sawal ka jawab de sakta hoon.';
+    } else {
+      return 'Main samajh nahi paya. Aap dobara koshish karein.';
+    }
   }
 
   @override
@@ -300,7 +359,8 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
               const Padding(
                 padding: EdgeInsets.only(right: 12),
                 child: Chip(
-                  label: Text('Demo', style: TextStyle(fontSize: 11, color: Colors.white)),
+                  label: Text('Demo',
+                      style: TextStyle(fontSize: 11, color: Colors.white)),
                   backgroundColor: Colors.orange,
                   materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
@@ -311,14 +371,13 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
           children: [
             Expanded(
               child: _isConnected
-                  ? _connectedView()
+                  ? _chatView()
                   : _isCalling
                       ? _connectingView()
                       : _idleView(),
             ),
-            const SizedBox(height: 24),
             _bottomControls(),
-            const SizedBox(height: 24),
+            const SizedBox(height: 8),
           ],
         ),
       ),
@@ -376,7 +435,7 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
           ),
           const SizedBox(height: 8),
           Text(
-            _agentSpecialty,
+            'Agriculture Expert',
             style: const TextStyle(
               fontSize: 16,
               color: AppColors.gold,
@@ -524,114 +583,135 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
     );
   }
 
-  Widget _connectedView() {
-    return Expanded(
-      child: Container(
-        width: double.infinity,
-        color: Colors.black,
-        child: Stack(
-          children: [
-            // Remote video (agent) - full screen background
-            if (_remoteVideoTrack != null)
-              VideoTrackRenderer(
-                _remoteVideoTrack!,
-                fit: VideoViewFit.cover,
-              )
-            else
-              Container(
-                color: Colors.black,
-                child: const Center(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(Icons.videocam_off, size: 64, color: Colors.white38),
-                      SizedBox(height: 12),
-                      Text('Waiting for agent video…',
-                          style: TextStyle(color: Colors.white38)),
-                    ],
+  Widget _chatView() {
+    return Column(
+      children: [
+        // Chat messages list
+        Expanded(
+          child: _messages.isEmpty
+              ? const Center(
+                  child: Text(
+                    'No messages yet. Start a conversation!',
+                    style: TextStyle(color: Colors.white70),
                   ),
-                ),
-              ),
+                )
+              : ListView.builder(
+                  reverse: true,
+                  padding: const EdgeInsets.all(12),
+                  itemCount: _messages.length,
+                  itemBuilder: (context, index) {
+                    final msg = _messages[_messages.length - 1 - index];
+                    final isMe = msg['type'] == 'me';
+                    final isAgent = msg['type'] == 'agent';
+                    final isSystem = msg['type'] == 'system';
 
-            // Local video (self) - small overlay in top-right
-            if (_localVideoTrack != null)
-              Positioned(
-                top: 16,
-                right: 16,
-                child: Container(
-                  width: 110,
-                  height: 140,
-                  decoration: BoxDecoration(
-                    color: Colors.black.withOpacity(0.3),
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(
-                      color: _cameraOn ? Colors.green : Colors.grey,
-                      width: 2,
-                    ),
-                  ),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(14),
-                    child: VideoTrackRenderer(
-                      _localVideoTrack!,
-                      fit: VideoViewFit.cover,
-                    ),
-                  ),
-                ),
-              ),
-
-            // Agent name overlay
-            Positioned(
-              bottom: 80,
-              left: 0,
-              right: 0,
-              child: Column(
-                children: [
-                  Text(
-                    _agentName,
-                    style: const TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w800,
-                      color: Colors.white,
-                    ),
-                  ),
-                  if (_isDemoMode)
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                      decoration: BoxDecoration(
-                        color: Colors.orange.withOpacity(0.2),
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(color: Colors.orange),
-                      ),
-                      child: const Text(
-                        'Demo mode - backend not configured',
-                        style: TextStyle(
-                          color: Colors.orange,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
+                    return Align(
+                      alignment: isMe
+                          ? Alignment.centerRight
+                          : Alignment.centerLeft,
+                      child: Container(
+                        margin: const EdgeInsets.symmetric(
+                          vertical: 4,
+                          horizontal: 8,
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
+                        constraints: BoxConstraints(
+                          maxWidth: MediaQuery.of(context).size.width * 0.75,
+                        ),
+                        decoration: BoxDecoration(
+                          color: isMe
+                              ? AppColors.primary
+                              : isAgent
+                                  ? AppColors.deep
+                                  : Colors.grey[800],
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if (!isMe) ...[
+                              Text(
+                                msg['sender'] ?? '',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: isAgent
+                                      ? AppColors.gold
+                                      : Colors.grey[400],
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                            ],
+                            Text(
+                              msg['text'] ?? '',
+                              style: const TextStyle(
+                                fontSize: 14,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
+                    );
+                  },
+                ),
+        ),
+        // Message input
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: Colors.black.withOpacity(0.3),
+            border: Border(top: BorderSide(color: Colors.white12)),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _messageController,
+                  style: const TextStyle(color: Colors.white),
+                  decoration: InputDecoration(
+                    hintText: 'Type your question...',
+                    hintStyle: TextStyle(color: Colors.white54),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(24),
+                      borderSide: BorderSide(color: Colors.white24),
                     ),
-                ],
-              ),
-            ),
-
-            // Call duration overlay
-            Positioned(
-              bottom: 40,
-              left: 0,
-              right: 0,
-              child: Text(
-                _formatDuration(_callDuration),
-                style: const TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.gold,
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(24),
+                      borderSide: BorderSide(color: Colors.white24),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(24),
+                      borderSide: BorderSide(color: AppColors.primary),
+                    ),
+                    filled: true,
+                    fillColor: Colors.white.withOpacity(0.05),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 10,
+                    ),
+                  ),
+                  onSubmitted: (_) => _sendMessage(),
                 ),
               ),
-            ),
-          ],
+              const SizedBox(width: 8),
+              Container(
+                decoration: BoxDecoration(
+                  color: AppColors.primary,
+                  borderRadius: BorderRadius.circular(24),
+                ),
+                child: IconButton(
+                  icon: const Icon(Icons.send, color: Colors.white),
+                  onPressed: _sendMessage,
+                ),
+              ),
+            ],
+          ),
         ),
-      ),
+      ],
     );
   }
 
@@ -647,14 +727,14 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
           active: !_micOn,
           onPressed: _toggleMic,
         ),
-        const SizedBox(width: 24),
+        const SizedBox(width: 16),
         _controlButton(
           icon: _cameraOn ? Icons.videocam_rounded : Icons.videocam_off_rounded,
           label: _cameraOn ? 'Cam Off' : 'Cam On',
           active: !_cameraOn,
           onPressed: _toggleCamera,
         ),
-        const SizedBox(width: 24),
+        const SizedBox(width: 16),
         _controlButton(
           icon: Icons.call_end,
           label: 'End Call',
