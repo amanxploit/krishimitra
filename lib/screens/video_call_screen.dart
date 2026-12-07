@@ -43,6 +43,10 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
   RemoteParticipant? _remoteParticipant;
   LocalVideoTrack? _localVideoTrack;
   LocalAudioTrack? _localAudioTrack;
+  RemoteVideoTrack? _remoteVideoTrack;
+
+  // Event listener
+  EventsListener<RoomEvent>? _listener;
 
   // Error
   String? _errorMessage;
@@ -56,6 +60,7 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
   @override
   void dispose() {
     _durationTimer?.cancel();
+    _listener?.cancelAll();
     _leaveCall();
     WakelockPlus.disable();
     super.dispose();
@@ -105,13 +110,79 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
       // Request permissions
       await _requestPermissions();
 
-      if (!mounted) return;
+      // Create local video and audio tracks
+      final localVideoTrack = await LocalVideoTrack.createCameraTrack();
+      final localAudioTrack = await LocalAudioTrack.create();
+
+      if (!mounted) {
+        await localVideoTrack.dispose();
+        await localAudioTrack.dispose();
+        return;
+      }
 
       final room = Room();
       _room = room;
+      _localVideoTrack = localVideoTrack;
+      _localAudioTrack = localAudioTrack;
+
+      // Set up event listener using the correct API
+      _listener = room.createListener();
+
+      _listener!.on<RoomDisconnectedEvent>((event) {
+        if (!mounted) return;
+        setState(() {
+          _isConnected = false;
+          _errorMessage = 'Disconnected from agent.';
+        });
+      });
+
+      _listener!.on<ParticipantConnectedEvent>((event) {
+        if (!mounted) return;
+        final participant = event.participant;
+        setState(() {
+          _remoteParticipant = participant;
+          _agentName = participant.identity.isNotEmpty
+              ? participant.identity
+              : 'Agriculture Expert';
+        });
+      });
+
+      _listener!.on<ParticipantDisconnectedEvent>((event) {
+        if (!mounted) return;
+        setState(() {
+          _isConnected = false;
+          _errorMessage = 'Agent left the call.';
+        });
+      });
+
+      _listener!.on<TrackSubscribedEvent>((event) {
+        if (!mounted) return;
+        final track = event.track;
+        final participant = event.participant;
+        final localIdentity = room.localParticipant?.identity;
+        if (track is RemoteVideoTrack &&
+            participant.identity != localIdentity) {
+          setState(() {
+            _remoteVideoTrack = track;
+            _remoteParticipant = participant;
+          });
+        }
+      });
 
       // Connect to the room
       await room.connect(url, token);
+
+      // Publish local tracks (this enables video + audio)
+      try {
+        await room.localParticipant?.publishVideoTrack(localVideoTrack);
+      } catch (e) {
+        debugPrint('Failed to publish video track: $e');
+      }
+      try {
+        await room.localParticipant?.publishAudioTrack(localAudioTrack);
+      } catch (e) {
+        debugPrint('Failed to publish audio track: $e');
+      }
 
       if (!mounted) return;
       setState(() {
@@ -175,10 +246,13 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
 
   Future<void> _leaveCall() async {
     try {
+      await _localVideoTrack?.dispose();
+      await _localAudioTrack?.dispose();
       await _room?.disconnect();
     } catch (_) {}
     _room = null;
     _remoteParticipant = null;
+    _remoteVideoTrack = null;
     _localVideoTrack = null;
     _localAudioTrack = null;
   }
@@ -455,85 +529,106 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
       child: Container(
         width: double.infinity,
         color: Colors.black,
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
+        child: Stack(
           children: [
-            // Connection status
-            Container(
-              width: 200,
-              height: 200,
-              decoration: BoxDecoration(
-                color: AppColors.tint,
-                shape: BoxShape.circle,
-                border: Border.all(color: AppColors.primary, width: 4),
-              ),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(
-                    _cameraOn ? Icons.videocam_rounded : Icons.videocam_off_rounded,
-                    size: 64,
-                    color: AppColors.primary,
+            // Remote video (agent) - full screen background
+            if (_remoteVideoTrack != null)
+              VideoTrackRenderer(
+                _remoteVideoTrack!,
+                fit: VideoViewFit.cover,
+              )
+            else
+              Container(
+                color: Colors.black,
+                child: const Center(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(Icons.videocam_off, size: 64, color: Colors.white38),
+                      SizedBox(height: 12),
+                      Text('Waiting for agent video…',
+                          style: TextStyle(color: Colors.white38)),
+                    ],
                   ),
-                  const SizedBox(height: 16),
+                ),
+              ),
+
+            // Local video (self) - small overlay in top-right
+            if (_localVideoTrack != null)
+              Positioned(
+                top: 16,
+                right: 16,
+                child: Container(
+                  width: 110,
+                  height: 140,
+                  decoration: BoxDecoration(
+                    color: Colors.black.withOpacity(0.3),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: _cameraOn ? Colors.green : Colors.grey,
+                      width: 2,
+                    ),
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(14),
+                    child: VideoTrackRenderer(
+                      _localVideoTrack!,
+                      fit: VideoViewFit.cover,
+                    ),
+                  ),
+                ),
+              ),
+
+            // Agent name overlay
+            Positioned(
+              bottom: 80,
+              left: 0,
+              right: 0,
+              child: Column(
+                children: [
                   Text(
-                    _isDemoMode ? 'Demo Call' : 'Live Call',
+                    _agentName,
                     style: const TextStyle(
                       fontSize: 18,
                       fontWeight: FontWeight.w800,
                       color: Colors.white,
                     ),
                   ),
-                  const SizedBox(height: 8),
-                  Text(
-                    _remoteParticipant != null
-                        ? 'Agent connected'
-                        : 'Waiting for agent…',
-                    style: TextStyle(
-                      fontSize: 14,
-                      color: Colors.white70,
+                  if (_isDemoMode)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: Colors.orange.withOpacity(0.2),
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(color: Colors.orange),
+                      ),
+                      child: const Text(
+                        'Demo mode - backend not configured',
+                        style: TextStyle(
+                          color: Colors.orange,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
                     ),
-                  ),
                 ],
               ),
             ),
-            const SizedBox(height: 24),
-            Text(
-              _agentName,
-              style: const TextStyle(
-                fontSize: 20,
-                fontWeight: FontWeight.w800,
-                color: Colors.white,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              _formatDuration(_callDuration),
-              style: const TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.w700,
-                color: AppColors.gold,
-              ),
-            ),
-            if (_isDemoMode) ...[
-              const SizedBox(height: 16),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                decoration: BoxDecoration(
-                  color: Colors.orange.withOpacity(0.2),
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: Colors.orange),
-                ),
-                child: const Text(
-                  'Demo mode - backend not configured',
-                  style: TextStyle(
-                    color: Colors.orange,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                  ),
+
+            // Call duration overlay
+            Positioned(
+              bottom: 40,
+              left: 0,
+              right: 0,
+              child: Text(
+                _formatDuration(_callDuration),
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.gold,
                 ),
               ),
-            ],
+            ),
           ],
         ),
       ),
