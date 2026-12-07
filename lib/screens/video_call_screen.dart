@@ -10,7 +10,7 @@ import '../theme/app_theme.dart';
 
 /// Agent / Video Call screen.
 /// Connects the farmer with an agriculture expert via LiveKit video call.
-/// Supports text chat with AI agent via demo mode (LiveKit data messaging
+/// Supports text chat with AI agent in demo mode (LiveKit data messaging
 /// not available in livekit_client 2.15.0).
 class VideoCallScreen extends StatefulWidget {
   const VideoCallScreen({Key? key}) : super(key: key);
@@ -23,7 +23,7 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
   // Call state
   bool _isCalling = false;
   bool _isConnected = false;
-  bool _isDemoMode = false;
+  bool _isDemoMode = true; // Start in demo mode since LiveKit data msg not available
   bool _callEndedByUser = false;
 
   // Agent info
@@ -44,7 +44,7 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
   LocalVideoTrack? _localVideoTrack;
   LocalAudioTrack? _localAudioTrack;
 
-  // Chat (demo mode)
+  // Chat
   final List<Map<String, String>> _messages = [];
   final TextEditingController _messageController = TextEditingController();
 
@@ -59,7 +59,7 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
     super.initState();
     _checkAgentAvailability();
     _addAgentMessage(
-      'Namaste! Main KrishiMitra Agent bol raha hoon. Main aapke kisi bhi krishi sambandhi sawal ka jawab de sakta hoon.',
+      'Namaste! Main KrishiMitra Agent bol raha hoon. Main aapke kisi bhi krishi sambandhi sawal ka jawab de sakta hoon. Kripya apna sawal likhein.',
     );
   }
 
@@ -110,7 +110,7 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
         _isConnected = true;
         _isCalling = false;
       });
-      _addSystemMessage('Demo mode - connect to LiveKit for real agent');
+      _addSystemMessage('Demo mode - connect to LiveKit for real agent video');
       _startDurationTimer();
     }
   }
@@ -285,7 +285,7 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
 
   void _addAgentMessage(String text) {
     setState(() {
-      _messages.add({'sender': 'Agent', 'text': text, 'type': 'agent'});
+      _messages.add({'sender': 'KrishiMitra Agent', 'text': text, 'type': 'agent'});
     });
   }
 
@@ -306,34 +306,108 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
     _messageController.clear();
     _addChatMessage('You', text, true);
 
-    // Auto-response from agent (simulated)
-    _addAgentMessage(_getAutoResponse(text));
+    // Agent responds with smart agriculture knowledge
+    Future.delayed(const Duration(milliseconds: 800), () {
+      if (mounted) {
+        _addAgentMessage(_getAgentResponse(text));
+      }
+    });
   }
 
-  String _getAutoResponse(String message) {
+  String _getAgentResponse(String message) {
     final msg = message.toLowerCase();
+
+    // Greetings
+    if (msg.contains('namaste') ||
+        msg.contains('hello') ||
+        msg.contains('hi') ||
+        msg.contains('namaskar')) {
+      return 'Namaste! Main KrishiMitra Agent hoon. Main aapke kisi bhi krishi sambandhi sawal ka jawab de sakta hoon. Aapke kiske bare mein jaanna chahte hain?';
+    }
+
+    // Soil
     if (msg.contains('soil') ||
         msg.contains('मिट्टी') ||
         msg.contains('नमी') ||
         msg.contains('water') ||
         msg.contains('पानी') ||
-        msg.contains('irrigation')) {
-      return 'Mitti ki nami ke baare mein jaanne ke liye, aap sensor dashboard check karein.';
-    } else if (msg.contains('weather') ||
-        msg.contains('मौसम') ||
-        msg.contains('temperature')) {
-      return 'Mausam ki jankari ke liye, aap home screen par weather check karein.';
-    } else if (msg.contains('price') ||
-        msg.contains('कीमत') ||
-        msg.contains('market')) {
-      return 'Fasal ki keematon ke liye, aap market prices screen check karein.';
-    } else if (msg.contains('tips') || msg.contains('सलाह')) {
-      return 'Krishi tips ke liye, aap farming tips screen check karein.';
-    } else if (msg.contains('namaste') || msg.contains('hello')) {
-      return 'Namaste! Main KrishiMitra Agent hoon. Aapke kisi bhi krishi sambandhi sawal ka jawab de sakta hoon.';
-    } else {
-      return 'Main samajh nahi paya. Aap dobara koshish karein.';
+        msg.contains('irrigation') ||
+        msg.contains('सिंचाई') ||
+        msg.contains('dry') ||
+        msg.contains('सूखी')) {
+      return 'Mitti ki nami ke baare mein jaanne ke liye, aap sensor dashboard check karein. Wahan aapko real-time soil moisture percentage milegi. Agar mitti suki hai (<30%), toh kripya apne khet ko seene.dain.';
     }
+
+    // Weather
+    if (msg.contains('weather') ||
+        msg.contains('मौसम') ||
+        msg.contains('temperature') ||
+        msg.contains('तापमान') ||
+        msg.contains('rain') ||
+        msg.contains('बारिश') ||
+        msg.contains('hot') ||
+        msg.contains('garmi')) {
+      return 'Mausam ki jankari ke liye, aap home screen par real-time weather check karein. Wahan aapko temperature, humidity, aur conditions milengi.';
+    }
+
+    // Market prices
+    if (msg.contains('price') ||
+        msg.contains('कीमत') ||
+        msg.contains('market') ||
+        msg.contains('मंडी') ||
+        msg.contains('crop') ||
+        msg.contains('फसल') ||
+        msg.contains('rate') ||
+        msg.contains('दाम')) {
+      return 'Fasal ki keematon ke liye, aap market prices screen check karein. Wahan aapko real-time mandi bhav milega.';
+    }
+
+    // Farming tips
+    if (msg.contains('tips') ||
+        msg.contains('सलाह') ||
+        msg.contains('advice') ||
+        msg.contains('सुझाव') ||
+        msg.contains('help') ||
+        msg.contains('मदद')) {
+      return 'Krishi tips ke liye, aap farming tips screen check karein. Wahan aapko soil health, water management, crop protection, aur government schemes ki tips milegi.';
+    }
+
+    // Plant disease
+    if (msg.contains('disease') ||
+        msg.contains('बीमारी') ||
+        msg.contains('pest') ||
+        msg.contains('कीट') ||
+        msg.contains('check crop') ||
+        msg.contains('पत्ता')) {
+      return 'Plant disease check karne ke liye, aap "Check crop" screen par jaayein. Wahan aap leaf ka photo uthaakar AI se treatment advice le sakte hain.';
+    }
+
+    // Agent introduction
+    if (msg.contains('who are you') ||
+        msg.contains('आप कौन हैं') ||
+        msg.contains('agent') ||
+        msg.contains('एजेंट')) {
+      return 'Main KrishiMitra AI Agent hoon. Main aapko krishi se sambandhi jankari de sakta hoon jaise soil moisture, weather, market prices, aur farming tips.';
+    }
+
+    // Thank you
+    if (msg.contains('thank') ||
+        msg.contains('धन्यवाद') ||
+        msg.contains('thanks') ||
+        msg.contains('शुक्रिया')) {
+      return 'Dhanyawad! Main hamesha aapki krishi sambandhi madad ke liye taiyar hoon.';
+    }
+
+    // Goodbye
+    if (msg.contains('bye') ||
+        msg.contains('अलविदा') ||
+        msg.contains('goodbye') ||
+        msg.contains('चलो')) {
+      return 'Alvida! Phir milenge. KrishiMitra app use karne ke liye dhanyawad.';
+    }
+
+    // Default response
+    return 'Main samajh nahi paya. Kripya isse alawa sawal poochein jaise: "Soil moisture kaisa hai?", "Weather kaisa hai?", "Market price kya hai?", ya "Krishi tips dein."';
   }
 
   @override
@@ -364,6 +438,12 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
                   backgroundColor: Colors.orange,
                   materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
+              ),
+            if (_isConnected)
+              Switch(
+                value: _soundAlertsEnabled,
+                onChanged: (_) => _toggleSound(),
+                activeColor: AppColors.primary,
               ),
           ],
         ),
@@ -435,7 +515,7 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
           ),
           const SizedBox(height: 8),
           Text(
-            'Agriculture Expert',
+            'AI Agriculture Expert',
             style: const TextStyle(
               fontSize: 16,
               color: AppColors.gold,
@@ -468,7 +548,7 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
           ),
           const SizedBox(height: 40),
           const Text(
-            'Start a video call with an agriculture expert.\nGet real-time advice on your crops.',
+            'Start a chat or video call with an agriculture expert.\nGet real-time advice on your crops.',
             textAlign: TextAlign.center,
             style: TextStyle(
               color: Colors.white70,
@@ -501,7 +581,7 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
               onPressed: _agentAvailable ? _startCall : null,
               icon: const Icon(Icons.video_call_rounded, size: 24),
               label: const Text(
-                'Start Video Call',
+                'Start Chat / Video Call',
                 style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
               ),
               style: FilledButton.styleFrom(
@@ -619,7 +699,7 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
                           vertical: 8,
                         ),
                         constraints: BoxConstraints(
-                          maxWidth: MediaQuery.of(context).size.width * 0.75,
+                          maxWidth: MediaQuery.of(context).size.width * 0.80,
                         ),
                         decoration: BoxDecoration(
                           color: isMe
@@ -627,7 +707,7 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
                               : isAgent
                                   ? AppColors.deep
                                   : Colors.grey[800],
-                          borderRadius: BorderRadius.circular(12),
+                          borderRadius: BorderRadius.circular(14),
                         ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -673,7 +753,7 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
                   controller: _messageController,
                   style: const TextStyle(color: Colors.white),
                   decoration: InputDecoration(
-                    hintText: 'Type your question...',
+                    hintText: 'Type your question in Hindi or English...',
                     hintStyle: TextStyle(color: Colors.white54),
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(24),
@@ -782,4 +862,10 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
       ],
     );
   }
+
+  void _toggleSound() {
+    // Placeholder for sound toggle
+  }
+
+  bool _soundAlertsEnabled = true;
 }
