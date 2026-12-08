@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../services/farming_tips_service.dart';
 import '../services/field_context_service.dart';
@@ -9,11 +10,17 @@ import '../theme/app_theme.dart';
 import 'farming_tips_screen.dart';
 import 'market_price_screen.dart';
 import 'plant_diagnosis_screen.dart';
-import 'video_call_screen.dart';
 import 'sensor_dashboard_screen.dart';
+import 'video_call_screen.dart';
+
+/// White with a given opacity (0..1), without using deprecated APIs.
+Color _white(double opacity) =>
+    Colors.white.withAlpha((opacity * 255).round());
+
+// ═══════════════════════════ Shell ═══════════════════════════
 
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({Key? key}) : super(key: key);
+  const HomeScreen({super.key});
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -21,13 +28,17 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   int _index = 0;
-  final Set<int> _visited = {0, 1, 2, 3, 4, 5};
+  final Set<int> _visited = {0};
 
-  void _go(int i) => setState(() {
-        _index = i;
-        _visited.add(i);
-      });
+  void _go(int i) {
+    if (i == _index) return;
+    setState(() {
+      _index = i;
+      _visited.add(i);
+    });
+  }
 
+  // Tabs are built the first time they are opened, then kept alive.
   Widget _page(int i) {
     if (!_visited.contains(i)) return const SizedBox.shrink();
     switch (i) {
@@ -39,34 +50,9 @@ class _HomeScreenState extends State<HomeScreen> {
         return const MarketPriceScreen();
       case 3:
         return const FarmingTipsScreen();
-      case 4:
-        return const VideoCallScreen();
-      case 5:
-        return const SensorDashboardScreen();
       default:
         return const SizedBox.shrink();
     }
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    // Show weather toast when API works (like original)
-    _showWeatherApiToast();
-  }
-
-  void _showWeatherApiToast() {
-    Future.delayed(const Duration(seconds: 2), () {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('API is now Working'),
-            backgroundColor: AppColors.primary,
-            duration: Duration(seconds: 3),
-          ),
-        );
-      }
-    });
   }
 
   @override
@@ -81,41 +67,38 @@ class _HomeScreenState extends State<HomeScreen> {
         child: Scaffold(
           body: IndexedStack(
             index: _index,
-            children: List.generate(6, _page),
+            children: List.generate(4, _page),
           ),
           bottomNavigationBar: NavigationBar(
             selectedIndex: _index,
             onDestinationSelected: _go,
-            destinations: const [
+            height: 68,
+            indicatorColor: AppColors.tint,
+            labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+            destinations: [
               NavigationDestination(
-                icon: Icon(Icons.home_outlined),
-                selectedIcon: Icon(Icons.home_rounded, color: AppColors.primary),
+                icon: const Icon(Icons.home_outlined),
+                selectedIcon:
+                    Icon(Icons.home_rounded, color: AppColors.primary),
                 label: 'Home',
               ),
               NavigationDestination(
-                icon: Icon(Icons.photo_camera_outlined),
-                selectedIcon: Icon(Icons.photo_camera_rounded, color: AppColors.primary),
+                icon: const Icon(Icons.photo_camera_outlined),
+                selectedIcon: Icon(Icons.photo_camera_rounded,
+                    color: AppColors.primary),
                 label: 'Check crop',
               ),
               NavigationDestination(
-                icon: Icon(Icons.storefront_outlined),
-                selectedIcon: Icon(Icons.storefront_rounded, color: AppColors.primary),
+                icon: const Icon(Icons.storefront_outlined),
+                selectedIcon:
+                    Icon(Icons.storefront_rounded, color: AppColors.primary),
                 label: 'Prices',
               ),
               NavigationDestination(
-                icon: Icon(Icons.menu_book_outlined),
-                selectedIcon: Icon(Icons.menu_book_rounded, color: AppColors.primary),
+                icon: const Icon(Icons.menu_book_outlined),
+                selectedIcon:
+                    Icon(Icons.menu_book_rounded, color: AppColors.primary),
                 label: 'Tips',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.person_outline_rounded),
-                selectedIcon: Icon(Icons.person_rounded, color: AppColors.primary),
-                label: 'Agent',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.sensors_outlined),
-                selectedIcon: Icon(Icons.sensors_rounded, color: AppColors.primary),
-                label: 'Sensors',
               ),
             ],
           ),
@@ -124,6 +107,8 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 }
+
+// ═══════════════════════════ Home tab ═══════════════════════════
 
 class _SoonItem {
   final IconData icon;
@@ -139,9 +124,9 @@ const List<_SoonItem> _comingSoonItems = [
 ];
 
 class _HomeTab extends StatefulWidget {
-  final ValueChanged<int> onNavigate;
+  const _HomeTab({required this.onNavigate});
 
-  const _HomeTab({Key? key, required this.onNavigate}) : super(key: key);
+  final ValueChanged<int> onNavigate;
 
   @override
   State<_HomeTab> createState() => _HomeTabState();
@@ -152,87 +137,101 @@ class _HomeTabState extends State<_HomeTab> {
   FieldWeather? _weather;
   LocationException? _locationError;
   bool _locationLoading = true;
+  bool _weatherFailed = false;
 
   List<CropPrice> _prices = [];
   bool _pricesLoading = true;
   bool _pricesFailed = false;
   int _priceRequestId = 0;
 
-  late final List<FarmingTip> _tips;
+  List<FarmingTip> _tips = [];
 
   @override
   void initState() {
     super.initState();
-    List<FarmingTip> tips = [];
-    try {
-      tips = FarmingTipsService.getAllTips().take(6).toList();
-    } catch (_) {}
-    _tips = tips;
-
+    _loadTips();
     _loadPrices();
     _loadLocation();
+  }
+
+  // ───────────────────────── data ─────────────────────────
+
+  Future<void> _loadTips() async {
+    try {
+      final all = await FarmingTipsService.getAllTips();
+      if (!mounted) return;
+      setState(() => _tips = all.take(6).toList());
+    } catch (_) {
+      // Tips are optional on Home; the section just stays hidden.
+    }
   }
 
   Future<void> _loadLocation() async {
     setState(() {
       _locationLoading = true;
       _locationError = null;
+      _weatherFailed = false;
     });
+
+    FarmLocation? loc;
     try {
-      final loc = await LocationService.getCurrentLocation().timeout(
+      loc = await LocationService.getCurrentLocation().timeout(
         const Duration(seconds: 15),
         onTimeout: () => throw const LocationException(
           LocationIssue.unavailable,
           'Location timeout. Please check GPS and try again.',
         ),
       );
-      if (!mounted) return;
-      setState(() => _location = loc);
+    } on LocationException catch (e) {
+      if (mounted) setState(() => _locationError = e);
+    } catch (_) {
+      if (mounted) {
+        setState(() => _locationError = const LocationException(
+              LocationIssue.unavailable,
+              'Could not get your location. Please try again.',
+            ));
+      }
+    }
 
-      if (loc.state != null) _loadPrices(state: loc.state);
+    if (!mounted) return;
+    if (loc == null) {
+      setState(() => _locationLoading = false);
+      return;
+    }
 
-      final w = await WeatherService.fetch(loc.latitude, loc.longitude).timeout(
-        const Duration(seconds: 12),
-      );
+    setState(() => _location = loc);
+    if (loc.state != null) _loadPrices(state: loc.state);
+
+    try {
+      final w = await WeatherService.fetch(loc.latitude, loc.longitude)
+          .timeout(const Duration(seconds: 12));
       if (!mounted) return;
       setState(() => _weather = w);
-    } on LocationException catch (e) {
-      if (!mounted) return;
-      setState(() => _locationError = e);
     } catch (_) {
-      if (!mounted) return;
-      setState(() => _locationError = const LocationException(
-            LocationIssue.unavailable,
-            'Could not get your location. Please try again.',
-          ));
-    } finally {
-      if (mounted) setState(() => _locationLoading = false);
+      if (mounted) setState(() => _weatherFailed = true);
     }
+    if (mounted) setState(() => _locationLoading = false);
   }
 
   Future<void> _loadPrices({String? state}) async {
     final id = ++_priceRequestId;
-
-    if (state == null) {
+    if (state == null && !_pricesLoading && _prices.isEmpty) {
       setState(() {
         _pricesLoading = true;
         _pricesFailed = false;
       });
     }
-
     try {
       var prices = await MarketPriceService.getMarketPrices(
         state: state,
         searchQuery: null,
       ).timeout(const Duration(seconds: 15));
-
       if (prices.isEmpty && state != null) {
         prices = await MarketPriceService.getMarketPrices(
           state: null,
           searchQuery: null,
         ).timeout(const Duration(seconds: 15));
       }
-
       if (!mounted || id != _priceRequestId) return;
       setState(() {
         _prices = prices.take(5).toList();
@@ -249,13 +248,12 @@ class _HomeTabState extends State<_HomeTab> {
   }
 
   Future<void> _refreshAll() async {
-    await Future.wait([_loadLocation(), _loadPrices()]);
+    await Future.wait([_loadLocation(), _loadPrices(), _loadTips()]);
   }
 
   Future<void> _fixLocation() async {
     final err = _locationError;
     if (err == null) return;
-
     if (err.opensSettings) {
       await LocationService.openFixSettings(err.issue);
       await Future.delayed(const Duration(seconds: 1));
@@ -263,92 +261,164 @@ class _HomeTabState extends State<_HomeTab> {
     _loadLocation();
   }
 
+  // ───────────────────────── actions ─────────────────────────
+
+  /// Tells the expert where the farmer is and what the weather is like.
+  Map<String, dynamic> _farmContext() {
+    final loc = _location;
+    final w = _weather;
+    final st = loc?.state;
+    return <String, dynamic>{
+      if (loc != null) 'location': loc.fullLabel,
+      if (st != null) 'state': st,
+      if (w != null) 'temperature_c': w.temperatureC.round(),
+      if (w != null) 'humidity_percent': w.humidity.round(),
+      if (w != null) 'rain_chance_percent': w.rainChance.round(),
+    };
+  }
+
+  void _openExpert() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => VideoCallScreen(farmContext: _farmContext()),
+      ),
+    );
+  }
+
+  void _openSensors() {
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const SensorDashboardScreen()),
+    );
+  }
+
+  // ───────────────────────── build ─────────────────────────
+
+  Widget _pad(Widget child) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: child,
+      );
+
   @override
   Widget build(BuildContext context) {
-    return RefreshIndicator(
-      onRefresh: _refreshAll,
-      color: AppColors.primary,
-      child: SingleChildScrollView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.light,
+      child: RefreshIndicator(
+        onRefresh: _refreshAll,
+        color: AppColors.primary,
+        backgroundColor: Colors.white,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: EdgeInsets.zero,
           children: [
             _buildHeader(),
-            const SizedBox(height: 20),
-            _buildDiagnoseHero(),
-            const SizedBox(height: 20),
-            SectionHeader(
-              title: 'Market Prices',
-              actionLabel: 'View All',
+            const SizedBox(height: 18),
+            _pad(_buildDiagnoseHero()),
+            const SizedBox(height: 12),
+            _pad(_buildFeatureTiles()),
+            const SizedBox(height: 24),
+            _pad(SectionHeader(
+              title: 'Market prices',
+              actionLabel: 'View all',
               onAction: () => widget.onNavigate(2),
-            ),
+            )),
             const SizedBox(height: 10),
-            _buildPricesPreview(),
-            const SizedBox(height: 20),
-            SectionHeader(title: 'Farming Tips'),
-            const SizedBox(height: 10),
-            _buildTipsRow(),
-            const SizedBox(height: 20),
-            _buildComingSoon(),
-            const SizedBox(height: 30),
+            _pad(_buildPricesPreview()),
+            if (_tips.isNotEmpty) ...[
+              const SizedBox(height: 24),
+              _pad(SectionHeader(
+                title: 'Farming tips',
+                actionLabel: 'View all',
+                onAction: () => widget.onNavigate(3),
+              )),
+              const SizedBox(height: 10),
+              _buildTipsRow(),
+            ],
+            const SizedBox(height: 24),
+            _pad(_buildComingSoon()),
+            const SizedBox(height: 32),
           ],
         ),
       ),
     );
   }
 
+  // ───────────────────────── header ─────────────────────────
+
   Widget _buildHeader() {
     return Container(
       width: double.infinity,
       decoration: const BoxDecoration(
-        color: AppColors.deep,
-        borderRadius: BorderRadius.vertical(bottom: Radius.circular(30)),
+        gradient: LinearGradient(
+          colors: [AppColors.deep, Color(0xFF1B5E20)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.vertical(bottom: Radius.circular(28)),
       ),
       child: SafeArea(
         bottom: false,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 14, 20, 22),
+          padding: const EdgeInsets.fromLTRB(20, 12, 12, 22),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
                 children: [
                   Container(
-                    width: 40,
-                    height: 40,
+                    width: 38,
+                    height: 38,
                     decoration: const BoxDecoration(
                       color: Colors.white,
                       shape: BoxShape.circle,
                     ),
-                    child: const Icon(Icons.agriculture_rounded,
-                        color: AppColors.primary, size: 22),
+                    child: Icon(Icons.agriculture_rounded,
+                        color: AppColors.primary, size: 21),
                   ),
-                  const SizedBox(width: 12),
-                  const Text(
-                    'KrishiMitra',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 20,
-                      fontWeight: FontWeight.w800,
+                  const SizedBox(width: 10),
+                  const Expanded(
+                    child: Text(
+                      'KrishiMitra',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800,
+                      ),
                     ),
+                  ),
+                  IconButton(
+                    tooltip: 'Refresh',
+                    onPressed: _locationLoading ? null : _refreshAll,
+                    icon: Icon(Icons.refresh_rounded, color: _white(0.9)),
                   ),
                 ],
               ),
-              const SizedBox(height: 22),
-              Text(
-                _greeting(),
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 28,
-                  fontWeight: FontWeight.w800,
-                  height: 1.1,
+              const SizedBox(height: 18),
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _greeting(),
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 28,
+                        fontWeight: FontWeight.w800,
+                        height: 1.1,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Here is how your field looks today.',
+                      style: TextStyle(color: _white(0.75), fontSize: 14),
+                    ),
+                    const SizedBox(height: 10),
+                    _buildLocationLine(),
+                    const SizedBox(height: 16),
+                    _buildWeatherPanel(),
+                  ],
                 ),
               ),
-              const SizedBox(height: 6),
-              _buildLocationLine(),
-              const SizedBox(height: 18),
-              _buildWeatherPanel(),
             ],
           ),
         ),
@@ -365,30 +435,24 @@ class _HomeTabState extends State<_HomeTab> {
 
   Widget _buildLocationLine() {
     if (_locationLoading && _location == null) {
-      return const Row(
+      return Row(
         children: [
           SizedBox(
             width: 16,
             height: 16,
-            child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.gold),
+            child: CircularProgressIndicator(
+                strokeWidth: 2, color: AppColors.gold),
           ),
-          SizedBox(width: 8),
-          Text(
-            'Finding your field…',
-            style: TextStyle(
-              color: Colors.white70,
-              fontSize: 14,
-            ),
-          ),
+          const SizedBox(width: 8),
+          Text('Finding your field…',
+              style: TextStyle(color: _white(0.75), fontSize: 14)),
         ],
       );
     }
-
     if (_location != null) {
       return Row(
         children: [
-          const Icon(Icons.location_on_rounded,
-              color: AppColors.gold, size: 18),
+          Icon(Icons.location_on_rounded, color: AppColors.gold, size: 18),
           const SizedBox(width: 4),
           Expanded(
             child: Text(
@@ -405,139 +469,136 @@ class _HomeTabState extends State<_HomeTab> {
         ],
       );
     }
+    return Text('Location is off',
+        style: TextStyle(color: _white(0.75), fontSize: 14));
+  }
 
-    return const Text(
-      'Location is off',
-      style: TextStyle(
-        color: Colors.white70,
-        fontSize: 14,
+  BoxDecoration _glass() => BoxDecoration(
+        color: _white(0.10),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: _white(0.16)),
+      );
+
+  Widget _infoPanel({
+    required IconData icon,
+    required String title,
+    required String message,
+    required String actionLabel,
+    required VoidCallback onAction,
+  }) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: _glass(),
+      child: Row(
+        children: [
+          Icon(icon, color: AppColors.gold),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  message,
+                  style: TextStyle(color: _white(0.75), fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          FilledButton(
+            onPressed: onAction,
+            style: FilledButton.styleFrom(
+              backgroundColor: AppColors.gold,
+              foregroundColor: AppColors.ink,
+              minimumSize: const Size(80, 40),
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              textStyle: const TextStyle(fontSize: 12),
+            ),
+            child: Text(actionLabel),
+          ),
+        ],
       ),
     );
   }
 
   Widget _buildWeatherPanel() {
-    if (_locationError != null && _weather == null) {
-      return Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: Colors.white.withOpacity(0.09),
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: Colors.white.withOpacity(0.14)),
-        ),
-        child: Row(
-          children: [
-            const Icon(Icons.location_off_rounded, color: AppColors.gold),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Text(
-                    'Weather unavailable',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    _locationError!.message,
-                    style: TextStyle(
-                      color: Colors.white.withOpacity(0.7),
-                      fontSize: 12,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 8),
-            FilledButton(
-              onPressed: _fixLocation,
-              style: FilledButton.styleFrom(
-                backgroundColor: AppColors.gold,
-                foregroundColor: AppColors.ink,
-                minimumSize: const Size(80, 36),
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                textStyle: const TextStyle(fontSize: 12),
-              ),
-              child: Text(_locationError!.actionLabel),
-            ),
-          ],
-        ),
+    final w = _weather;
+
+    if (w == null && _locationError != null) {
+      return _infoPanel(
+        icon: Icons.location_off_rounded,
+        title: 'Weather unavailable',
+        message: _locationError!.message,
+        actionLabel: _locationError!.actionLabel,
+        onAction: _fixLocation,
       );
     }
-
-    final w = _weather;
+    if (w == null && _weatherFailed) {
+      return _infoPanel(
+        icon: Icons.cloud_off_rounded,
+        title: 'Weather did not load',
+        message: 'Check your internet connection and try again.',
+        actionLabel: 'Retry',
+        onAction: _loadLocation,
+      );
+    }
     if (w == null) {
       return Container(
         height: 110,
         alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: Colors.white.withOpacity(0.09),
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: Colors.white.withOpacity(0.14)),
-        ),
-        child: const Column(
+        decoration: _glass(),
+        child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             SizedBox(
               width: 24,
               height: 24,
               child: CircularProgressIndicator(
-                strokeWidth: 2.5,
-                color: AppColors.gold,
-              ),
+                  strokeWidth: 2.5, color: AppColors.gold),
             ),
-            SizedBox(height: 8),
-            Text(
-              'Loading weather…',
-              style: TextStyle(
-                color: Colors.white70,
-                fontSize: 13,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
+            const SizedBox(height: 8),
+            Text('Loading weather…',
+                style: TextStyle(color: _white(0.75), fontSize: 13)),
           ],
         ),
       );
     }
 
-    // Show realtime weather prominently - temperature, humidity, conditions
     String condition;
     IconData conditionIcon;
     if (w.precipitationMm > 0.5 || w.rainChance >= 60) {
       condition = 'Rainy';
-      conditionIcon = Icons.waves;
+      conditionIcon = Icons.grain_rounded;
     } else if (w.temperatureC >= 35) {
       condition = 'Hot';
-      conditionIcon = Icons.wb_sunny;
+      conditionIcon = Icons.wb_sunny_rounded;
     } else if (w.temperatureC <= 15) {
       condition = 'Cool';
-      conditionIcon = Icons.ac_unit;
+      conditionIcon = Icons.ac_unit_rounded;
     } else if (w.windKmh >= 20) {
       condition = 'Windy';
-      conditionIcon = Icons.air;
+      conditionIcon = Icons.air_rounded;
     } else {
       condition = 'Clear';
-      conditionIcon = Icons.wb_sunny;
+      conditionIcon = Icons.wb_sunny_rounded;
     }
 
     final advices = WeatherService.buildAdvisories(w, fungal: false);
     final advice = advices.isNotEmpty ? advices.first : null;
 
     return Container(
-      padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          colors: [AppColors.deep, Color(0xFF1B5E20)],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: Colors.white.withOpacity(0.14)),
-      ),
+      padding: const EdgeInsets.all(16),
+      decoration: _glass(),
       child: Column(
         children: [
           Row(
@@ -546,53 +607,55 @@ class _HomeTabState extends State<_HomeTab> {
                 width: 56,
                 height: 56,
                 decoration: BoxDecoration(
-                  color: Colors.white.withOpacity(0.15),
-                  borderRadius: BorderRadius.circular(14),
+                  color: _white(0.16),
+                  borderRadius: BorderRadius.circular(16),
                 ),
                 child: Icon(conditionIcon, color: Colors.white, size: 30),
               ),
-              const SizedBox(width: 16),
+              const SizedBox(width: 14),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.baseline,
+                  textBaseline: TextBaseline.alphabetic,
                   children: [
-                    Row(
-                      children: [
-                        Text(
-                          '${w.temperatureC.round()}°',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 34,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          condition,
-                          style: TextStyle(
-                            color: Colors.white.withOpacity(0.9),
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ],
+                    Text(
+                      '${w.temperatureC.round()}°',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 38,
+                        fontWeight: FontWeight.w800,
+                      ),
                     ),
-                    const SizedBox(height: 6),
-                    Row(
-                      children: [
-                        const Icon(Icons.water_drop, size: 16, color: AppColors.gold),
-                        const SizedBox(width: 6),
-                        Text(
-                          'Humidity ${w.humidity}%  •  Wind ${w.windKmh.round()} km/h',
-                          style: TextStyle(
-                            color: Colors.white.withOpacity(0.8),
-                            fontSize: 13,
-                          ),
-                        ),
-                      ],
+                    const SizedBox(width: 10),
+                    Text(
+                      condition,
+                      style: TextStyle(
+                        color: _white(0.92),
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ],
                 ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              Expanded(
+                child: _stat(Icons.water_drop_outlined,
+                    '${w.humidity.round()}%', 'Humidity'),
+              ),
+              _statDivider(),
+              Expanded(
+                child: _stat(Icons.air_rounded,
+                    '${w.windKmh.round()} km/h', 'Wind'),
+              ),
+              _statDivider(),
+              Expanded(
+                child: _stat(Icons.umbrella_outlined,
+                    '${w.rainChance.round()}%', 'Rain chance'),
               ),
             ],
           ),
@@ -602,7 +665,7 @@ class _HomeTabState extends State<_HomeTab> {
               width: double.infinity,
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: Colors.white.withOpacity(0.1),
+                color: _white(0.10),
                 borderRadius: BorderRadius.circular(12),
               ),
               child: Row(
@@ -614,19 +677,20 @@ class _HomeTabState extends State<_HomeTab> {
                     color: advice.level == AdvisoryLevel.good
                         ? const Color(0xFF7CD67F)
                         : AppColors.gold,
-                    size: 18,
+                    size: 20,
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 10),
                   Expanded(
                     child: Text(
                       advice.title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
                         color: Colors.white,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w800,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                        height: 1.3,
                       ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
                 ],
@@ -641,7 +705,7 @@ class _HomeTabState extends State<_HomeTab> {
   Widget _stat(IconData icon, String value, String label) {
     return Column(
       children: [
-        Icon(icon, size: 20, color: Colors.white.withOpacity(0.8)),
+        Icon(icon, size: 20, color: _white(0.85)),
         const SizedBox(height: 4),
         Text(
           value,
@@ -651,58 +715,58 @@ class _HomeTabState extends State<_HomeTab> {
             fontSize: 15,
           ),
         ),
-        Text(
-          label,
-          style: TextStyle(
-            color: Colors.white.withOpacity(0.65),
-            fontSize: 11.5,
-          ),
-        ),
+        Text(label, style: TextStyle(color: _white(0.65), fontSize: 11.5)),
       ],
     );
   }
 
+  Widget _statDivider() =>
+      Container(width: 1, height: 34, color: _white(0.18));
+
+  // ───────────────────────── body sections ─────────────────────────
+
   Widget _buildDiagnoseHero() {
     return Material(
       color: AppColors.tint,
-      borderRadius: BorderRadius.circular(16),
+      borderRadius: BorderRadius.circular(20),
+      clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: () => widget.onNavigate(1),
         child: Padding(
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.all(18),
           child: Row(
             children: [
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
+                    Text(
                       'Is your crop sick?',
                       style: TextStyle(
-                        fontSize: 22,
+                        fontSize: 21,
                         fontWeight: FontWeight.w800,
                         color: AppColors.ink,
                       ),
                     ),
                     const SizedBox(height: 6),
-                    const Text(
+                    Text(
                       'Take a photo of the leaf and get treatment advice in seconds.',
                       style: TextStyle(
-                        fontSize: 14.5,
+                        fontSize: 14,
                         height: 1.4,
                         color: AppColors.muted,
                       ),
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 14),
                     FilledButton.icon(
                       onPressed: () => widget.onNavigate(1),
                       icon: const Icon(Icons.photo_camera_rounded),
                       label: const Text('Check my crop'),
                       style: FilledButton.styleFrom(
                         backgroundColor: AppColors.primary,
-                        minimumSize: const Size(0, 50),
+                        minimumSize: const Size(0, 48),
                         textStyle: const TextStyle(
-                          fontSize: 16,
+                          fontSize: 15.5,
                           fontWeight: FontWeight.w800,
                         ),
                         shape: RoundedRectangleBorder(
@@ -715,21 +779,46 @@ class _HomeTabState extends State<_HomeTab> {
               ),
               const SizedBox(width: 12),
               Container(
-                width: 84,
-                height: 84,
+                width: 80,
+                height: 80,
                 decoration: const BoxDecoration(
                   color: Colors.white,
                   shape: BoxShape.circle,
                 ),
-                child: const Icon(
-                  Icons.eco_rounded,
-                  size: 46,
-                  color: AppColors.primary,
-                ),
+                child: Icon(Icons.eco_rounded,
+                    size: 44, color: AppColors.primary),
               ),
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildFeatureTiles() {
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(
+            child: _FeatureTile(
+              icon: Icons.video_call_rounded,
+              title: 'Talk to expert',
+              subtitle: 'Live video help',
+              filled: true,
+              onTap: _openExpert,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: _FeatureTile(
+              icon: Icons.sensors_rounded,
+              title: 'Field sensors',
+              subtitle: 'Live readings',
+              onTap: _openSensors,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -747,14 +836,13 @@ class _HomeTabState extends State<_HomeTab> {
         ),
       );
     }
-
     if (_pricesFailed || _prices.isEmpty) {
       return AppCard(
         onTap: () => _loadPrices(),
         child: Row(
-          children: const [
+          children: [
             Icon(Icons.wifi_off_rounded, color: AppColors.muted),
-            SizedBox(width: 12),
+            const SizedBox(width: 12),
             Expanded(
               child: Text(
                 'Prices did not load. Tap to try again.',
@@ -766,7 +854,6 @@ class _HomeTabState extends State<_HomeTab> {
         ),
       );
     }
-
     return AppCard(
       padding: EdgeInsets.zero,
       child: Column(
@@ -774,7 +861,7 @@ class _HomeTabState extends State<_HomeTab> {
           for (int i = 0; i < _prices.length; i++) ...[
             _priceRow(_prices[i]),
             if (i < _prices.length - 1)
-              const Divider(height: 1, indent: 70, color: AppColors.line),
+              Divider(height: 1, indent: 70, color: AppColors.line),
           ],
         ],
       ),
@@ -782,10 +869,8 @@ class _HomeTabState extends State<_HomeTab> {
   }
 
   Widget _priceRow(CropPrice p) {
-    final place = [p.market, p.district]
-        .where((s) => s.trim().isNotEmpty)
-        .join(', ');
-
+    final place =
+        [p.market, p.district].where((s) => s.trim().isNotEmpty).join(', ');
     return InkWell(
       onTap: () => widget.onNavigate(2),
       child: Padding(
@@ -795,13 +880,14 @@ class _HomeTabState extends State<_HomeTab> {
             Container(
               width: 42,
               height: 42,
+              alignment: Alignment.center,
               decoration: BoxDecoration(
                 color: AppColors.tint,
                 borderRadius: BorderRadius.circular(13),
               ),
               child: Text(
                 p.commodity.isEmpty ? '?' : p.commodity[0].toUpperCase(),
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 18,
                   fontWeight: FontWeight.w800,
                   color: AppColors.dark,
@@ -817,30 +903,29 @@ class _HomeTabState extends State<_HomeTab> {
                     p.commodity,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.w800,
                       color: AppColors.ink,
                     ),
                   ),
-                  Text(
-                    place,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 12.5,
-                      color: AppColors.muted,
+                  if (place.isNotEmpty)
+                    Text(
+                      place,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12.5, color: AppColors.muted),
                     ),
-                  ),
                 ],
               ),
             ),
+            const SizedBox(width: 8),
             Column(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 Text(
                   p.formattedModalPrice,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 16.5,
                     fontWeight: FontWeight.w800,
                     color: AppColors.primary,
@@ -848,10 +933,7 @@ class _HomeTabState extends State<_HomeTab> {
                 ),
                 Text(
                   p.unit,
-                  style: const TextStyle(
-                    fontSize: 11.5,
-                    color: AppColors.muted,
-                  ),
+                  style: TextStyle(fontSize: 11.5, color: AppColors.muted),
                 ),
               ],
             ),
@@ -863,10 +945,10 @@ class _HomeTabState extends State<_HomeTab> {
 
   Widget _buildTipsRow() {
     return SizedBox(
-      height: 178,
+      height: 190,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
-        clipBehavior: Clip.none,
+        padding: const EdgeInsets.symmetric(horizontal: 16),
         itemCount: _tips.length,
         separatorBuilder: (_, __) => const SizedBox(width: 12),
         itemBuilder: (context, i) {
@@ -874,26 +956,39 @@ class _HomeTabState extends State<_HomeTab> {
           return SizedBox(
             width: 250,
             child: AppCard(
-              onTap: () => _showFarmingTipDetail(context, tip),
+              onTap: () => showFarmingTipDetail(context, tip),
               padding: const EdgeInsets.all(14),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Container(
-                    width: 44,
-                    height: 44,
-                    decoration: BoxDecoration(
-                      color: tip.color.withOpacity(0.12),
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    child: Icon(tip.icon, color: tip.color, size: 24),
+                  Row(
+                    children: [
+                      Container(
+                        width: 44,
+                        height: 44,
+                        decoration: BoxDecoration(
+                          color: tip.color.withAlpha(31),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Icon(tip.icon, color: tip.color, size: 24),
+                      ),
+                      const Spacer(),
+                      Text(
+                        tip.difficulty,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.muted,
+                        ),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 12),
                   Text(
                     tip.title,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 15.5,
                       height: 1.25,
                       fontWeight: FontWeight.w800,
@@ -906,7 +1001,7 @@ class _HomeTabState extends State<_HomeTab> {
                       tip.description,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 13,
                         height: 1.35,
                         color: AppColors.muted,
@@ -926,7 +1021,7 @@ class _HomeTabState extends State<_HomeTab> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text(
+        Text(
           'Coming soon',
           style: TextStyle(
             fontSize: 15,
@@ -950,172 +1045,74 @@ class _HomeTabState extends State<_HomeTab> {
       ],
     );
   }
+}
 
-  void _showFarmingTipDetail(BuildContext context, FarmingTip tip) {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+// ═══════════════════════════ Small widgets ═══════════════════════════
+
+class _FeatureTile extends StatelessWidget {
+  const _FeatureTile({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+    this.filled = false,
+  });
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+  final bool filled;
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = filled ? Colors.white : AppColors.ink;
+    final sub = filled ? _white(0.8) : AppColors.muted;
+
+    return Material(
+      color: filled ? AppColors.primary : Colors.white,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: BorderSide(
+          color: filled ? Colors.transparent : AppColors.line,
+        ),
       ),
-      builder: (ctx) => ListView(
-        controller: ScrollController(),
-        padding: const EdgeInsets.fromLTRB(20, 18, 20, 32),
-        children: [
-          Row(
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Container(
-                width: 56,
-                height: 56,
+                width: 44,
+                height: 44,
                 decoration: BoxDecoration(
-                  color: tip.color.withOpacity(0.12),
-                  borderRadius: BorderRadius.circular(18),
+                  color: filled ? _white(0.2) : AppColors.tint,
+                  borderRadius: BorderRadius.circular(14),
                 ),
-                child: Icon(tip.icon, color: tip.color, size: 30),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      tip.title,
-                      style: TextStyle(
-                        fontSize: 21,
-                        fontWeight: FontWeight.w800,
-                        color: Colors.green[900],
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      '${tip.category}  •  ${tip.subcategory}',
-                      style: TextStyle(fontSize: 13.5, color: Colors.green[700]),
-                    ),
-                  ],
+                child: Icon(
+                  icon,
+                  size: 26,
+                  color: filled ? Colors.white : AppColors.primary,
                 ),
               ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              _MetaPill(text: tip.difficulty, color: Colors.orange),
-              _MetaPill(text: tip.season, color: Colors.blue),
-              _MetaPill(text: tip.cost, color: Colors.green),
-            ],
-          ),
-          const SizedBox(height: 22),
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: Colors.green[50],
-              borderRadius: BorderRadius.circular(18),
-            ),
-            child: Text(
-              tip.description,
-              style: TextStyle(
-                fontSize: 15.5,
-                height: 1.5,
-                color: Colors.green[800],
-                fontWeight: FontWeight.w500,
+              const SizedBox(height: 14),
+              Text(
+                title,
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                  color: fg,
+                ),
               ),
-            ),
-          ),
-          const SizedBox(height: 24),
-          Text('How to do it',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Colors.green[900])),
-          const SizedBox(height: 12),
-          _GuideText(text: tip.detailedContent),
-          if (tip.tags.isNotEmpty) ...[
-            const SizedBox(height: 24),
-            Text('Related topics',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: Colors.green[900])),
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final tag in tip.tags) _MetaPill(text: tag, color: Colors.green[600]!),
-              ],
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _MetaPill({required String text, required Color color}) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-      decoration: BoxDecoration(
-        color: color.withOpacity(0.1),
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Text(text,
-          style: TextStyle(
-            color: Colors.green[800],
-            fontWeight: FontWeight.w800,
-            fontSize: 13,
+              const SizedBox(height: 2),
+              Text(subtitle, style: TextStyle(fontSize: 13, color: sub)),
+            ],
           ),
         ),
-    );
-  }
-
-  Widget _GuideText({required String text}) {
-    final lines = text.split(RegExp(r'\r?\n')).map((l) => l.trim()).where((l) => l.isNotEmpty).toList();
-
-    final children = <Widget>[];
-    for (final raw in lines) {
-      final clean = _clean(raw);
-      if (clean.isEmpty) continue;
-      children.add(Padding(
-        padding: const EdgeInsets.only(bottom: 10),
-        child: Text(
-          clean,
-          style: TextStyle(
-            fontSize: 14,
-            height: 1.5,
-            color: Colors.green[800],
-          ),
-        ),
-      ));
-    }
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: children,
-    );
-  }
-
-  Widget _row({required Widget leading, required String text}) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          leading,
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              text,
-              style: TextStyle(fontSize: 15, height: 1.5, color: Colors.green[800]),
-            ),
-          ),
-        ],
       ),
     );
-  }
-
-  String _clean(String s) {
-    return s
-        .replaceAll(RegExp(r'\*{1,3}|_{2,}|`+'), '')
-        .replaceAll(RegExp(r'^\s*#{1,6}\s*', multiLine: true), '')
-        .replaceAll(RegExp(r'^\s*[-•]\s+', multiLine: true), '')
-        .replaceAll(RegExp(r'[ \t]{2,}'), ' ')
-        .trim();
   }
 }

@@ -7,6 +7,7 @@ import 'package:permission_handler/permission_handler.dart';
 
 import '../services/field_context_service.dart';
 import '../services/gemini_plant_service.dart';
+import '../screens/video_call_screen.dart';
 
 // Field-green palette. High contrast on purpose: farmers use this outdoors
 // in bright sun, so text is dark on light and buttons are large.

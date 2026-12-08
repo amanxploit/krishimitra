@@ -1,8 +1,17 @@
 import 'dart:async';
-
 import 'package:flutter/material.dart';
 import '../services/farming_tips_service.dart';
 import '../theme/app_theme.dart';
+import '../screens/video_call_screen.dart';
+
+/// Opens the tip detail sheet. Also used by the Home screen.
+void showFarmingTipDetail(BuildContext context, FarmingTip tip) {
+  showAppSheet(
+    context,
+    initialSize: 0.9,
+    builder: (ctx, controller) => _TipDetail(tip: tip, controller: controller),
+  );
+}
 
 class FarmingTipsScreen extends StatefulWidget {
   const FarmingTipsScreen({Key? key}) : super(key: key);
@@ -11,70 +20,76 @@ class FarmingTipsScreen extends StatefulWidget {
   State<FarmingTipsScreen> createState() => _FarmingTipsScreenState();
 }
 
-class _FarmingTipsScreenState extends State<FarmingTipsScreen> {
+class _FarmingTipsScreenState extends State<FarmingTipsScreen>
+    with AutomaticKeepAliveClientMixin {
   List<FarmingTip> _allTips = [];
-  List<FarmingTip> _filteredTips = [];
-  bool _isLoading = true;
-  String? _errorMessage;
+  List<FarmingTip> _filtered = [];
+  bool _loading = true;
+  String? _error;
 
-  final TextEditingController _searchController = TextEditingController();
+  final TextEditingController _search = TextEditingController();
   Timer? _debounce;
 
-  String _selectedCategory = 'All';
-  String _selectedDifficulty = 'All';
-  String _selectedSeason = 'All';
+  String _category = 'All';
+  String _difficulty = 'All';
+  String _season = 'All';
 
   List<String> _categories = ['All'];
-  final List<String> _difficulties = ['All', 'Very Easy', 'Easy', 'Medium', 'Hard'];
   List<String> _seasons = ['All'];
+  final List<String> _difficulties = [
+    'All',
+    'Very Easy',
+    'Easy',
+    'Medium',
+    'Hard',
+  ];
+
+  @override
+  bool get wantKeepAlive => true;
 
   @override
   void initState() {
     super.initState();
-    _loadTips();
+    _load();
   }
 
   @override
   void dispose() {
     _debounce?.cancel();
-    _searchController.dispose();
+    _search.dispose();
     super.dispose();
   }
 
-  void _loadTips() {
+  void _load() {
     try {
       final tips = FarmingTipsService.getAllTips();
       final seasons = tips.map((t) => t.season).toSet().toList()..sort();
-      setState(() {
-        _allTips = tips;
-        _categories = ['All', ...FarmingTipsService.getCategories()];
-        _seasons = ['All', ...seasons];
-        _errorMessage = null;
-        _isLoading = false;
-      });
-      _applyFilters();
+      _allTips = tips;
+      _categories = ['All', ...FarmingTipsService.getCategories()];
+      _seasons = ['All', ...seasons];
+      _error = null;
+      _loading = false;
+      _apply();
     } catch (e) {
       setState(() {
-        _errorMessage = 'Could not load tips. Please try again.';
-        _isLoading = false;
+        _error = 'Could not load tips. Please try again.';
+        _loading = false;
       });
     }
   }
 
-  void _applyFilters() {
+  void _apply() {
     var list = _allTips;
-
-    if (_selectedCategory != 'All') {
-      list = list.where((t) => t.category == _selectedCategory).toList();
+    if (_category != 'All') {
+      list = list.where((t) => t.category == _category).toList();
     }
-    if (_selectedDifficulty != 'All') {
-      list = list.where((t) => t.difficulty == _selectedDifficulty).toList();
+    if (_difficulty != 'All') {
+      list = list.where((t) => t.difficulty == _difficulty).toList();
     }
-    if (_selectedSeason != 'All') {
-      list = list.where((t) => t.season == _selectedSeason).toList();
+    if (_season != 'All') {
+      list = list.where((t) => t.season == _season).toList();
     }
-
-    final q = _searchController.text.trim().toLowerCase();
+    final q = _search.text.trim().toLowerCase();
     if (q.isNotEmpty) {
       list = list
           .where((t) =>
@@ -84,119 +99,33 @@ class _FarmingTipsScreenState extends State<FarmingTipsScreen> {
               t.tags.any((tag) => tag.toLowerCase().contains(q)))
           .toList();
     }
-
-    setState(() => _filteredTips = list);
+    setState(() => _filtered = list);
   }
 
   void _onSearchChanged(String _) {
     _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 250), _applyFilters);
+    _debounce = Timer(const Duration(milliseconds: 250), _apply);
   }
+
+  int get _activeFilters =>
+      (_difficulty != 'All' ? 1 : 0) + (_season != 'All' ? 1 : 0);
 
   bool get _hasAnyFilter =>
-      _selectedCategory != 'All' ||
-      _selectedDifficulty != 'All' ||
-      _selectedSeason != 'All' ||
-      _searchController.text.isNotEmpty;
+      _category != 'All' || _activeFilters > 0 || _search.text.isNotEmpty;
 
   void _clearAll() {
-    _searchController.clear();
-    _selectedCategory = 'All';
-    _selectedDifficulty = 'All';
-    _selectedSeason = 'All';
-    _applyFilters();
+    _search.clear();
+    _category = 'All';
+    _difficulty = 'All';
+    _season = 'All';
+    _apply();
   }
 
-  void _showFilterSheet() {
-    var difficulty = _selectedDifficulty;
-    var season = _selectedSeason;
-
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheet) => Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 14, 12, 6),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text('Filter tips',
-                        style: TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.w800,
-                          color: Colors.green[900],
-                        )),
-                  ),
-                  TextButton(
-                    onPressed: () => setSheet(() {
-                      difficulty = 'All';
-                      season = 'All';
-                    }),
-                    child: const Text('Reset'),
-                  ),
-                ],
-              ),
-            ),
-            Expanded(
-              child: ListView(
-                controller: ScrollController(),
-                padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
-                children: [
-                  _FilterSection(
-                    title: 'Difficulty',
-                    options: _difficulties,
-                    selected: difficulty,
-                    onChanged: (v) => setSheet(() => difficulty = v),
-                  ),
-                  const SizedBox(height: 24),
-                  _FilterSection(
-                    title: 'Season',
-                    options: _seasons,
-                    selected: season,
-                    onChanged: (v) => setSheet(() => season = v),
-                  ),
-                ],
-              ),
-            ),
-            SafeArea(
-              top: false,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
-                child: SizedBox(
-                  width: double.infinity,
-                  height: 54,
-                  child: ElevatedButton(
-                    onPressed: () {
-                      setState(() {
-                        _selectedDifficulty = difficulty;
-                        _selectedSeason = season;
-                      });
-                      Navigator.pop(ctx);
-                      _applyFilters();
-                    },
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.primary,
-                      foregroundColor: Colors.white,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                    ),
-                    child: const Text(
-                      'Show tips',
-                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ],
+  void _askAgent() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => VideoCallScreen(
+          farmContext: {},
         ),
       ),
     );
@@ -206,96 +135,68 @@ class _FarmingTipsScreenState extends State<FarmingTipsScreen> {
   Widget build(BuildContext context) {
     return AppTheme.wrap(
       Scaffold(
-        backgroundColor: Colors.green[50],
         appBar: AppBar(
-          title: const Text(
-            'Farming Tips',
-            style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white),
-          ),
-          backgroundColor: AppColors.primary,
-          foregroundColor: Colors.white,
-          elevation: 0,
-          centerTitle: true,
+          title: const Text('Farming Tips'),
           actions: [
             IconButton(
-              icon: const Icon(Icons.tune_rounded),
-              onPressed: _showFilterSheet,
-              tooltip: 'Filter',
+              icon: const Icon(Icons.person_rounded),
+              onPressed: _askAgent,
+              tooltip: 'Talk to Agent',
             ),
           ],
         ),
         body: Column(
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-              child: TextField(
-                controller: _searchController,
-                onChanged: _onSearchChanged,
-                decoration: InputDecoration(
-                  hintText: 'Search tips, crops, problems',
-                  hintStyle: TextStyle(color: Colors.green[600]),
-                  prefixIcon: Icon(Icons.search, color: Colors.green[700]),
-                  suffixIcon: _searchController.text.isNotEmpty
-                      ? IconButton(
-                          icon: Icon(Icons.clear, color: Colors.green[700]),
-                          onPressed: () {
-                            _searchController.clear();
-                            _onSearchChanged('');
-                          },
-                        )
-                      : null,
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    borderSide: BorderSide(color: Colors.green[300]!),
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _search,
+                      onChanged: _onSearchChanged,
+                      decoration: InputDecoration(
+                        hintText: 'Search tips, crops, problems',
+                        prefixIcon: const Icon(Icons.search_rounded),
+                        suffixIcon: _search.text.isNotEmpty
+                            ? IconButton(
+                                icon: const Icon(Icons.close_rounded),
+                                onPressed: () {
+                                  _search.clear();
+                                  _onSearchChanged('');
+                                },
+                              )
+                            : null,
+                      ),
+                    ),
                   ),
-                  enabledBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    borderSide: BorderSide(color: Colors.green[300]!),
+                  const SizedBox(width: 12),
+                  FilterButton(
+                    activeCount: _activeFilters,
+                    onPressed: _showFilterSheet,
                   ),
-                  focusedBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    borderSide: BorderSide(color: Colors.green[700]!, width: 2),
-                  ),
-                  filled: true,
-                  fillColor: Colors.green[50],
-                ),
+                ],
               ),
             ),
             SizedBox(
               height: 44,
-              child: ListView(
+              child: ListView.separated(
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.symmetric(horizontal: 16),
-                children: [
-                  for (final c in _categories)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: ChoiceChip(
-                        label: Text(c),
-                        selected: c == _selectedCategory,
-                        onSelected: (_) {
-                          setState(() {
-                            _selectedCategory = c;
-                            _applyFilters();
-                          });
-                        },
-                        backgroundColor: Colors.green[50],
-                        selectedColor: Colors.green[100],
-                        labelStyle: TextStyle(
-                          color: c == _selectedCategory
-                              ? Colors.green[800]
-                              : Colors.green[600],
-                          fontWeight: c == _selectedCategory
-                              ? FontWeight.bold
-                              : FontWeight.normal,
-                        ),
-                        side: BorderSide(
-                          color: c == _selectedCategory
-                              ? Colors.green[700]!
-                              : Colors.green[300]!,
-                        ),
-                      ),
-                    ),
+                itemCount: _categories.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 8),
+                itemBuilder: (context, i) {
+                  final c = _categories[i];
+                  return ChoiceChip(
+                    label: Text(c),
+                    selected: c == _category,
+                    onSelected: (_) {
+                      setState(() {
+                        _category = c;
+                        _apply();
+                      });
+                    },
+                  ),
                 ],
               ),
             ),
@@ -304,9 +205,9 @@ class _FarmingTipsScreenState extends State<FarmingTipsScreen> {
               child: Row(
                 children: [
                   Text(
-                    '${_filteredTips.length} ${_filteredTips.length == 1 ? 'tip' : 'tips'}',
+                    '${_filtered.length} ${_filtered.length == 1 ? 'tip' : 'tips'}',
                     style: TextStyle(
-                      color: Colors.green[700],
+                      color: AppColors.muted,
                       fontWeight: FontWeight.w600,
                       fontSize: 13.5,
                     ),
@@ -316,7 +217,6 @@ class _FarmingTipsScreenState extends State<FarmingTipsScreen> {
                     TextButton(
                       onPressed: _clearAll,
                       style: TextButton.styleFrom(
-                        foregroundColor: Colors.green[700],
                         visualDensity: VisualDensity.compact,
                       ),
                       child: const Text('Clear all'),
@@ -324,98 +224,61 @@ class _FarmingTipsScreenState extends State<FarmingTipsScreen> {
                 ],
               ),
             ),
-            Expanded(child: _buildBody()),
+            Expanded(child: _body()),
           ],
         ),
       ),
     );
   }
 
-  Widget _buildBody() {
-    if (_isLoading) {
-      return const Center(child: CircularProgressIndicator(color: Colors.green));
+  Widget _body() {
+    if (_loading) {
+      return Center(child: CircularProgressIndicator(color: AppColors.primary));
     }
-
-    if (_errorMessage != null) {
+    if (_error != null) {
       return Center(
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            const Icon(Icons.cloud_off_rounded, size: 64, color: Colors.red),
+            const Icon(Icons.cloud_off_rounded, size: 64, color: AppColors.red),
             const SizedBox(height: 16),
             Text(
               'Tips did not load',
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.bold,
-                color: Colors.red[700],
-              ),
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppColors.red[700]),
             ),
             const SizedBox(height: 8),
-            Text(
-              _errorMessage!,
-              style: TextStyle(color: Colors.red[600]),
-              textAlign: TextAlign.center,
-            ),
+            Text(_error!, style: TextStyle(color: AppColors.red[600]), textAlign: TextAlign.center),
             const SizedBox(height: 24),
-            ElevatedButton(
-              onPressed: _loadTips,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.green[700],
-                foregroundColor: Colors.white,
-              ),
-              child: const Text('Try again'),
-            ),
+            ElevatedButton(onPressed: _load, child: const Text('Try again')),
           ],
         ),
       );
     }
-
-    if (_filteredTips.isEmpty) {
+    if (_filtered.isEmpty) {
       return Center(
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            const Icon(Icons.search_off_rounded, size: 64, color: Colors.green),
+            const Icon(Icons.search_off_rounded, size: 64, color: _C.primary),
             const SizedBox(height: 16),
-            Text(
-              'No tips found',
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.bold,
-                color: Colors.green[700],
-              ),
-            ),
+            Text('No tips found', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: _C.primary)),
             const SizedBox(height: 8),
-            Text(
-              'Try a different word or remove some filters.',
-              style: TextStyle(color: Colors.green[600]),
-            ),
+            Text('Try a different word or remove some filters.', style: TextStyle(color: _C.muted)),
             const SizedBox(height: 24),
-            ElevatedButton(
-              onPressed: _clearAll,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.green[700],
-                foregroundColor: Colors.white,
-              ),
-              child: const Text('Clear filters'),
-            ),
+            ElevatedButton(onPressed: _clearAll, child: const Text('Clear filters')),
           ],
         ),
       );
     }
-
     return RefreshIndicator(
-      color: Colors.green[700],
-      onRefresh: () async => _loadTips(),
+      color: AppColors.primary,
+      onRefresh: () async => _load(),
       child: ListView.separated(
+        physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-        itemCount: _filteredTips.length,
+        itemCount: _filtered.length,
         separatorBuilder: (_, __) => const SizedBox(height: 12),
-        itemBuilder: (context, i) => _TipCard(
-          tip: _filteredTips[i],
-          onTap: () => _showTipDetail(context, _filteredTips[i]),
-        ),
+        itemBuilder: (context, i) => _TipCard(tip: _filtered[i], onTap: () => showFarmingTipDetail(context, _filtered[i])),
       ),
     );
   }
@@ -453,22 +316,14 @@ class _FarmingTipsScreenState extends State<FarmingTipsScreen> {
                           tip.title,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 16.5,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.green[900],
-                          ),
+                          style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800, color: AppColors.ink),
                         ),
                         const SizedBox(height: 4),
                         Text(
                           tip.description,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            color: Colors.green[700],
-                            height: 1.3,
-                          ),
+                          style: const TextStyle(fontSize: 13.5, color: AppColors.muted, height: 1.35),
                         ),
                         const SizedBox(height: 10),
                         Wrap(
@@ -476,16 +331,16 @@ class _FarmingTipsScreenState extends State<FarmingTipsScreen> {
                           runSpacing: 6,
                           children: [
                             _MetaPill(text: tip.difficulty, color: Colors.orange),
-                            _MetaPill(text: tip.season, color: Colors.blue),
+                            _Pill(text: tip.season, color: Colors.blue),
                           ],
                         ),
                       ],
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
@@ -496,195 +351,33 @@ class _FarmingTipsScreenState extends State<FarmingTipsScreen> {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (ctx) => ListView(
-        controller: ScrollController(),
-        padding: const EdgeInsets.fromLTRB(20, 18, 20, 32),
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
-                width: 56,
-                height: 56,
-                decoration: BoxDecoration(
-                  color: tip.color.withOpacity(0.12),
-                  borderRadius: BorderRadius.circular(18),
-                ),
-                child: Icon(tip.icon, color: tip.color, size: 28),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      tip.title,
-                      style: TextStyle(
-                        fontSize: 21,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.green[900],
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      '${tip.category}  •  ${tip.subcategory}',
-                      style: TextStyle(fontSize: 13.5, color: Colors.green[700]),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              _MetaPill(text: tip.difficulty, color: Colors.orange),
-              _MetaPill(text: tip.season, color: Colors.blue),
-              _MetaPill(text: tip.cost, color: Colors.green),
-            ],
-          ),
-          const SizedBox(height: 22),
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: Colors.green[50],
-              borderRadius: BorderRadius.circular(18),
-            ),
-            child: Text(
-              tip.description,
-              style: TextStyle(
-                fontSize: 15.5,
-                height: 1.5,
-                color: Colors.green[800],
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-          ),
-          const SizedBox(height: 24),
-          Text('How to do it',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Colors.green[900])),
-          const SizedBox(height: 12),
-          _GuideText(text: tip.detailedContent),
-          if (tip.tags.isNotEmpty) ...[
-            const SizedBox(height: 24),
-            Text('Related topics',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: Colors.green[900])),
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final tag in tip.tags) _MetaPill(text: tag, color: Colors.green[600]!),
-              ],
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _GuideText({required String text}) {
-    final lines = text.split(RegExp(r'\r?\n')).map((l) => l.trim()).where((l) => l.isNotEmpty).toList();
-
-    final children = <Widget>[];
-    for (final raw in lines) {
-      final clean = _clean(raw);
-      if (clean.isEmpty) continue;
-      children.add(Padding(
-        padding: const EdgeInsets.only(bottom: 10),
-        child: Text(
-          clean,
-          style: TextStyle(
-            fontSize: 14,
-            height: 1.5,
-            color: Colors.green[800],
-          ),
-        ),
-      ));
-    }
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: children,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      builder: (ctx) => _TipDetail(tip: tip),
     );
   }
 
   Widget _MetaPill({required String text, required Color color}) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
       decoration: BoxDecoration(
-        color: color.withOpacity(0.1),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: color.withOpacity(0.45)),
+        color: color.withOpacity(0.15),
+        borderRadius: BorderRadius.circular(18),
       ),
-      child: Text(text,
-          style: TextStyle(
-            color: Colors.green[800],
-            fontWeight: FontWeight.w800,
-            fontSize: 13,
-          ),
-        ),
+      child: Text(text, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: color)),
     );
   }
 
-  Widget _FilterSection({
-    required String title,
-    required List<String> options,
-    required String selected,
-    required ValueChanged<String> onChanged,
-  }) {
-    final chips = <Widget>[];
-    for (final option in options) {
-      final isSelected = option == selected;
-      chips.add(
-        FilterChip(
-          label: Text(option),
-          selected: isSelected,
-          onSelected: (_) => onChanged(option),
-          backgroundColor: Colors.green[50],
-          selectedColor: Colors.green[100],
-          checkmarkColor: Colors.green[700],
-          labelStyle: TextStyle(
-            color: isSelected ? Colors.green[800] : Colors.green[700],
-            fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
-          ),
-          side: BorderSide(
-            color: isSelected ? Colors.green[700]! : Colors.green[300]!,
-          ),
-        ),
-      );
+  Color _difficultyColor(String d) {
+    switch (d.toLowerCase()) {
+      case 'very easy':
+      case 'easy':
+        return Colors.green;
+      case 'medium':
+        return Colors.orange;
+      case 'hard':
+        return Colors.red;
+      default:
+        return Colors.blueGrey;
     }
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-          child: Text(
-            title,
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.green[900]),
-          ),
-        ),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: chips,
-        ),
-      ],
-    );
-  }
-
-  String _clean(String s) {
-    return s
-        .replaceAll(RegExp(r'\*{1,3}|_{2,}|`+'), '')
-        .replaceAll(RegExp(r'^\s*#{1,6}\s*', multiLine: true), '')
-        .replaceAll(RegExp(r'^\s*[-•]\s+', multiLine: true), '')
-        .replaceAll(RegExp(r'[ \t]{2,}'), ' ')
-        .trim();
   }
 }

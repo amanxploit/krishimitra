@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:livekit_client/livekit_client.dart';
@@ -7,10 +6,20 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../services/livekit_token_service.dart';
+import '../services/gemini_plant_service.dart';
 import '../theme/app_theme.dart';
 
 class VideoCallScreen extends StatefulWidget {
-  const VideoCallScreen({Key? key}) : super(key: key);
+  /// Location, weather etc. sent to the AI expert so it can give local advice.
+  final Map<String, dynamic> farmContext;
+  /// Diagnosis result from plant diagnosis screen, if available.
+  final DiagnosisResult? diagnosisResult;
+
+  const VideoCallScreen({
+    Key? key,
+    this.farmContext = const <String, dynamic>{},
+    this.diagnosisResult,
+  }) : super(key: key);
 
   @override
   State<VideoCallScreen> createState() => _VideoCallScreenState();
@@ -33,7 +42,6 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
 
   Room? _room;
   RemoteParticipant? _remoteParticipant;
-  RemoteVideoTrack? _remoteVideoTrack;
   LocalVideoTrack? _localVideoTrack;
   LocalAudioTrack? _localAudioTrack;
 
@@ -41,10 +49,22 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
 
   String? _errorMessage;
 
+  final List<Map<String, String>> _messages = [];
+  final TextEditingController _messageController = TextEditingController();
+  bool _soundAlertsEnabled = true;
+
+  final DiagnosisResult? _diagnosisResult;
+
   @override
   void initState() {
     super.initState();
     _checkAgentAvailability();
+    _addAgentMessage(
+      'Namaste! Main KrishiMitra Agent bol raha hoon. Main aapke kisi bhi krishi sambandhi sawal ka jawab de sakta hoon.',
+    );
+    if (_diagnosisResult != null) {
+      _addAgentMessage(_buildDiagnosisSummary());
+    }
   }
 
   @override
@@ -82,7 +102,7 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
       final credentials = await LiveKitTokenService.fetch(
         identity: 'farmer_${DateTime.now().millisecondsSinceEpoch}',
         name: 'Farmer',
-        farmContext: {'purpose': 'crop_advisory'},
+        farmContext: widget.farmContext,
       );
 
       await _joinLiveKitRoom(credentials.url, credentials.token);
@@ -102,18 +122,11 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
       await _requestPermissions();
 
       final localVideoTrack = await LocalVideoTrack.createCameraTrack();
-      LocalAudioTrack? localAudioTrack;
-      try {
-        localAudioTrack = await LocalAudioTrack.create();
-        await localAudioTrack.startCapture();
-        debugPrint('Local audio track created and started');
-      } catch (e) {
-        debugPrint('Failed to create/start audio track: $e');
-      }
+      final localAudioTrack = await LocalAudioTrack.create();
 
       if (!mounted) {
         await localVideoTrack.dispose();
-        await localAudioTrack?.dispose();
+        await localAudioTrack.dispose();
         return;
       }
 
@@ -142,13 +155,7 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
               : 'Agriculture Expert';
           _agentStatus = 'Connected';
         });
-        for (final publication in participant.trackPublications.values) {
-          if (publication.track is RemoteVideoTrack) {
-            setState(() {
-              _remoteVideoTrack = publication.track as RemoteVideoTrack;
-            });
-          }
-        }
+        _addSystemMessage('$_agentName joined the call');
       });
 
       _listener!.on<ParticipantDisconnectedEvent>((event) {
@@ -195,7 +202,7 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
         debugPrint('Failed to publish video: $e');
       }
       try {
-        await room.localParticipant?.publishAudioTrack(localAudioTrack!);
+        await room.localParticipant?.publishAudioTrack(localAudioTrack);
       } catch (e) {
         debugPrint('Failed to publish audio: $e');
       }
@@ -206,6 +213,7 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
         _isConnected = true;
       });
       _startDurationTimer();
+      _addSystemMessage('Connected to live agent');
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -214,6 +222,7 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
         _isCalling = false;
       });
       _startDurationTimer();
+      _addSystemMessage('Demo mode - LiveKit connection failed');
     }
   }
 
@@ -230,6 +239,9 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
       _isConnected = true;
     });
     _startDurationTimer();
+    _addAgentMessage(
+      'Namaste! Main KrishiMitra Agent bol raha hoon. Main aapke kisi bhi krishi sambandhi sawal ka jawab de sakta hoon.',
+    );
   }
 
   void _startDurationTimer() {
@@ -283,6 +295,105 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
     return '${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
   }
 
+  String _buildDiagnosisSummary() {
+    if (_diagnosisResult == null) return '';
+    final result = _diagnosisResult!;
+    final disease = result.detectedDisease;
+    if (disease == null) {
+      return 'No disease diagnosis available.';
+    }
+    return '''Diagnosis Summary:
+- Disease: ${disease.name ?? 'Unknown'}
+- Crop: ${disease.crop ?? 'Unknown'}
+- Severity: ${disease.severity ?? 'Unknown'}
+- Confidence: ${result.confidence?.round() ?? 0}%
+- Treatment: ${_cleanText(disease.treatment?.take(2).join('; ') ?? 'No treatment info')}
+Please ask me any questions about this diagnosis or treatment.''';
+  }
+
+  String _cleanText(String? text) {
+    if (text == null) return '';
+    return text.replaceAll(RegExp(r'\*{1,3}|_{2,}|`+'), '').trim();
+  }
+
+  void _addSystemMessage(String text) {
+    setState(() {
+      _messages.add({'sender': 'System', 'text': text, 'type': 'system'});
+    });
+  }
+
+  void _addAgentMessage(String text) {
+    setState(() {
+      _messages.add({'sender': 'KrishiMitra Agent', 'text': text, 'type': 'agent'});
+    });
+  }
+
+  void _addUserMessage(String text) {
+    setState(() {
+      _messages.add({'sender': 'You', 'text': text, 'type': 'me'});
+    });
+  }
+
+  void _sendMessage() {
+    final text = _messageController.text.trim();
+    if (text.isEmpty) return;
+    _messageController.clear();
+    _addUserMessage(text);
+    _sendAgentResponse(text);
+  }
+
+  Future<void> _sendAgentResponse(String userMessage) async {
+    try {
+      final result = await GeminiPlantService.diagnosePlant(
+        _imageFile ?? File(''),
+        locationHint: _locationHint(),
+      );
+      final response = _generateAgentResponse(userMessage, result);
+      _addAgentMessage(response);
+    } catch (e) {
+      _addAgentMessage('I am having trouble connecting. Please try again in a moment.');
+    }
+  }
+
+  String _generateAgentResponse(String userQuery, DiagnosisResult? result) {
+    final q = userMessage.toLowerCase();
+    final disease = result?.disease;
+
+    if (q.contains('hello') || q.contains('hi') || q.contains('namaste')) {
+      return 'Namaste! I am KrishiMitra Agent. I can help you with crop diagnosis and treatment advice. What would you like to know?';
+    }
+    if (q.contains('disease') || q.contains('problem') || q.contains('issue') || q.contains('problem')) {
+      if (disease != null) {
+        return 'Based on the photo, your crop has ${disease.name}. Severity: ${disease.severity ?? 'unknown'}. Treatment: ${disease.treatment?.take(1).join(', ') ?? 'Consult an expert.'}';
+      }
+      return 'No disease was detected in the image. Could you describe the symptoms you see on the leaves?';
+    }
+    if (q.contains('treatment') || q.contains('cure') || q.contains('medicine') || q.contains('spray')) {
+      if (disease != null && disease.treatment != null && disease.treatment!.isNotEmpty) {
+        return 'Treatment: ${disease.treatment!.take(3).join(', ')}. Please consult a local agriculture officer before applying any chemical.';
+      }
+      return 'I need more information about the disease to give treatment advice. Please describe the symptoms.';
+    }
+    if (q.contains('prevent') || q.contains('prevention') || q.contains('avoid')) {
+      return 'Prevention tips: Use resistant varieties, maintain field hygiene, avoid overwatering, and monitor crops weekly. For specific prevention, tell me your crop name.';
+    }
+    if (q.contains('soil') || q.contains('fertilizer') || q.contains('manure')) {
+      return 'For soil health, use organic compost and test your soil every 2 years. Apply NPK based on soil test results. Avoid over-fertilizing.';
+    }
+    if (q.contains('water') || q.contains('irrigation')) {
+      return 'Water early morning or evening. Avoid watering leaves directly. Ensure good drainage to prevent root rot.';
+    }
+    return 'I am KrishiMitra, your agriculture assistant. Ask me about crop diseases, treatment, weather, market prices, or soil health. What would you like to know?';
+  }
+
+  String _locationHint() {
+    final l = _location;
+    if (l == null) return '';
+    final w = _weather;
+    final weather = w == null ? '' : ', ${w.temperatureC.round()}°C, humidity ${w.humidity}%, rain ${w.rainChance}%';
+    return '${l.fullLabel}$weather';
+  }
+
   @override
   Widget build(BuildContext context) {
     return AppTheme.wrap(
@@ -306,8 +417,7 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
               const Padding(
                 padding: EdgeInsets.only(right: 12),
                 child: Chip(
-                  label: Text('Demo',
-                      style: TextStyle(fontSize: 11, color: Colors.white)),
+                  label: Text('Demo', style: TextStyle(fontSize: 11, color: Colors.white)),
                   backgroundColor: Colors.orange,
                   materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
@@ -318,7 +428,7 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
           children: [
             Expanded(
               child: _isConnected
-                  ? _videoCallView()
+                  ? _connectedView()
                   : _isCalling
                       ? _connectingView()
                       : _idleView(),
