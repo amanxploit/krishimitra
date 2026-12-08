@@ -39,6 +39,7 @@ dependencies:
   intl: ^0.19.0
   image: ^4.2.0
   image_picker: ^1.1.0
+  shared_preferences: ^2.2.0   # for crash recovery after camera kill
   path_provider: ^2.1.0
   google_generative_ai: ^0.4.7
   flutter_dotenv: ^5.1.0

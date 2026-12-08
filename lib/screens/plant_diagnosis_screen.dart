@@ -7,7 +7,9 @@ import 'package:permission_handler/permission_handler.dart';
 
 import '../services/field_context_service.dart';
 import '../services/gemini_plant_service.dart';
-import '../screens/video_call_screen.dart';
+import 'package:permission_handler/permission_handler.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'voice_call_screen.dart';
 
 // Field-green palette. High contrast on purpose: farmers use this outdoors
 // in bright sun, so text is dark on light and buttons are large.
@@ -67,6 +69,7 @@ class _PlantDiagnosisScreenState extends State<PlantDiagnosisScreen>
     super.initState();
     GeminiPlantService.warmUp();
     _loadLocation();
+    _recoverLostPhoto();
   }
 
   @override
@@ -99,6 +102,11 @@ class _PlantDiagnosisScreenState extends State<PlantDiagnosisScreen>
             style: TextStyle(fontWeight: FontWeight.w800, fontSize: 22),
           ),
           actions: [
+            IconButton(
+              icon: const Icon(Icons.support_agent_rounded),
+              tooltip: 'Talk to expert',
+              onPressed: _askExpert,
+            ),
             IconButton(
               icon: const Icon(Icons.history_rounded),
               tooltip: 'Past diagnoses',
@@ -998,36 +1006,59 @@ class _PlantDiagnosisScreenState extends State<PlantDiagnosisScreen>
     );
   }
 
-  Widget _buildExpertCard() {
+    Widget _buildExpertCard() {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: _C.dark,
         borderRadius: BorderRadius.circular(20),
       ),
-      child: Row(
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Icon(Icons.support_agent_rounded, color: Colors.white, size: 28),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('Want to be sure?',
-                    style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w800)),
-                const SizedBox(height: 4),
-                Text(
-                  'Show the plant to your nearest Krishi Vigyan Kendra or agriculture officer before spraying. In India you can also call the Kisan Call Centre on 1800-180-1551 (toll free).',
-                  style: TextStyle(
-                      color: Colors.white.withOpacity(0.9),
-                      fontSize: 14,
-                      height: 1.4),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Icon(Icons.support_agent_rounded,
+                  color: Colors.white, size: 28),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('Want to be sure?',
+                        style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800)),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Talk to our crop expert. It has seen this result and can explain the medicine, dose and what to do next. You can also call the Kisan Call Centre on 1800-180-1551 (toll free).',
+                      style: TextStyle(
+                          color: Colors.white.withOpacity(0.9),
+                          fontSize: 14,
+                          height: 1.4),
+                    ),
+                  ],
                 ),
-              ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          SizedBox(
+            width: double.infinity,
+            height: 52,
+            child: FilledButton.icon(
+              onPressed: _askExpert,
+              icon: const Icon(Icons.call_rounded),
+              label: const Text('Talk to expert about this',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+              style: FilledButton.styleFrom(
+                backgroundColor: Colors.white,
+                foregroundColor: _C.dark,
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14)),
+              ),
             ),
           ),
         ],
@@ -1156,12 +1187,25 @@ class _PlantDiagnosisScreenState extends State<PlantDiagnosisScreen>
         }
       }
 
+      // Save flag before opening camera - helps recover if app gets killed
+      if (source == ImageSource.camera) {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setBool('pending_camera', true);
+      }
+
       final XFile? photo = await _picker.pickImage(
         source: source,
         maxWidth: 800,
         maxHeight: 800,
         imageQuality: 70,
       );
+      
+      // Clear the pending flag since we successfully got back from camera
+      if (source == ImageSource.camera) {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setBool('pending_camera', false);
+      }
+      
       if (photo == null || !mounted) return;
 
       setState(() {
@@ -1173,6 +1217,35 @@ class _PlantDiagnosisScreenState extends State<PlantDiagnosisScreen>
     } catch (e) {
       _snack('Could not open the photo. Please try again.', error: true);
     }
+  }
+
+  /// Android may kill the app while the camera is open. When the app comes
+  /// back, the photo is waiting here.
+  Future<void> _recoverLostPhoto() async {
+    if (!mounted) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final pending = prefs.getBool('pending_camera') ?? false;
+      if (!pending) return;
+
+      final LostDataResponse response = await _picker.retrieveLostData();
+      final XFile? photo = response.file;
+      if (photo == null || !mounted) return;
+
+      setState(() {
+        _imageFile = File(photo.path!);
+        _result = null;
+        _saved = false;
+        _treatmentTab = 0;
+      });
+
+      // Clear the pending flag since we recovered
+      await prefs.setBool('pending_camera', false);
+
+      if (mounted) {
+        _snack('Your photo is back. Tap Check my crop.');
+      }
+    } catch (_) {}
   }
 
   void _snackWithSettings(String message) {
@@ -1262,6 +1335,68 @@ class _PlantDiagnosisScreenState extends State<PlantDiagnosisScreen>
         ? ''
         : '; ${w.temperatureC.round()}°C, humidity ${w.humidity}%, rain chance ${w.rainChance}%';
     return '${l.fullLabel}$weather';
+  }
+
+  
+    /// Everything the voice expert needs to know about this plant.
+  Map<String, dynamic> _callContext() {
+    final ctx = <String, dynamic>{};
+
+    final l = _location;
+    if (l != null) {
+      ctx['location'] = l.fullLabel;
+      if (l.state != null) ctx['state'] = l.state;
+    }
+
+    final w = _weather;
+    if (w != null) {
+      ctx['temperature_c'] = w.temperatureC.round();
+      ctx['humidity_percent'] = w.humidity;
+      ctx['rain_chance_percent'] = w.rainChance;
+      ctx['wind_kmh'] = w.windKmh.round();
+    }
+
+    final r = _result;
+    if (r == null) {
+      ctx['diagnosis_status'] = 'The farmer has not checked a plant photo yet.';
+      return ctx;
+    }
+
+    final d = r.detectedDisease;
+    ctx['diagnosis'] = <String, dynamic>{
+      'is_real_result': r.isRealData,
+      'plant': _clean(r.plantName),
+      'common_name': _clean(r.commonName),
+      'confidence_percent': r.confidence.round(),
+      if (d != null) ...{
+        'disease': _clean(d.name),
+        'scientific_name': _clean(d.scientificName),
+        'crop': _clean(d.crop),
+        'severity': d.severity,
+        'causes': _clean(d.causes),
+        'symptoms': d.symptoms.map(_clean).toList(),
+        'standard_treatment': d.treatment.map(_clean).toList(),
+        'organic_treatment': d.organicTreatment.map(_clean).toList(),
+        'prevention': d.prevention.map(_clean).toList(),
+      } else
+        'disease': 'none detected',
+    };
+    return ctx;
+  }
+
+  void _askExpert() {
+    final r = _result;
+    final topic = r == null
+        ? null
+        : _clean(r.detectedDisease?.name ?? r.commonName);
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => VoiceCallScreen(
+          farmContext: _callContext(),
+          topic: topic,
+        ),
+      ),
+    );
   }
 
   Future<void> _saveDiagnosis() async {

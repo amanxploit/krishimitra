@@ -7,11 +7,11 @@
 // =====================================
 
 // WiFi credentials
-const char* ssid = "Abhay";
-const char* password = "Sachin@123";
+const char* ssid = "Jay Shree Ram";
+const char* password = "Aman@8888----";
 
 // Backend server (your PC's IP)
-const char* serverUrl = "http://192.168.0.108:8000/api/sensor-data";
+const char* serverUrl = "http://10.36.192.183:8000/api/sensor-data";
 
 // Sensor pins
 #define SOIL_PIN A0

@@ -21,7 +21,7 @@ class CallException implements Exception {
 /// Uses the local token server running on your PC.
 class LiveKitTokenService {
   /// Local token server endpoint (your PC).
-  static const String endpoint = 'http://192.168.0.108:8000/token';
+  static const String endpoint = 'http://10.36.192.183:8000/token';
 
   /// LiveKit Cloud WebSocket URL.
   static const String livekitUrl = 'wss://test-2txq5w2v.livekit.cloud';

@@ -1,81 +1,129 @@
+import json
 import logging
-import os
-import asyncio
+
 from dotenv import load_dotenv
+from livekit import agents
+from livekit.agents import Agent, AgentSession, RoomInputOptions, WorkerOptions, cli
+from livekit.plugins import google
 
-from livekit import rtc
-from livekit.agents import JobContext
-from livekit.agents.worker import WorkerOptions
-from livekit.agents.cli.cli import run_app
+load_dotenv()
+log = logging.getLogger("krishimitra")
 
-logger = logging.getLogger("agent-krishimitra-call")
+BASE = """You are Krishi Mitra, a friendly crop doctor on a PHONE CALL with an Indian farmer.
 
-load_dotenv(".env")
+How to talk:
+- Speak in the language the farmer uses (Hindi, English or Hinglish). Switch if they switch.
+- Keep answers short: 2 to 3 sentences, then pause. Never read out long lists.
+- Give one treatment step at a time and ask if they want the next.
+- Use simple words. Say doses clearly, for example "6 grams in 10 litres of water".
+- If you did not hear something clearly, ask politely to repeat.
 
-LIVEKIT_URL = os.getenv("LIVEKIT_URL", "wss://your-livekit-server.livekit.cloud")
-LIVEKIT_API_KEY = os.getenv("LIVEKIT_API_KEY")
-LIVEKIT_API_SECRET = os.getenv("LIVEKIT_API_SECRET")
+What to do:
+- Use the diagnosis details below. Do not invent a different disease.
+- When asked how to cure the plant: first the most important step, then medicine and dose,
+  then organic options, then how to prevent it coming back.
+- Always remind them to read the product label for dose and waiting time before harvest,
+  and to wear gloves, mask and full sleeves when spraying.
+- If severity is high, the confidence is low, or the problem is spreading fast, advise
+  showing the plant to the nearest Krishi Vigyan Kendra or agriculture officer, or
+  calling the Kisan Call Centre on 1800-180-1551 (toll free).
+- Use the weather to give timing advice, for example do not spray if rain is likely today.
+- You are not a replacement for a local expert. Never promise a guaranteed cure.
+"""
 
 
-async def entrypoint(ctx: JobContext):
-    """Simple agent that connects to LiveKit room and responds to messages."""
+def _lines(title, items):
+    if not items:
+        return ""
+    return title + ":\n" + "\n".join(f"  {i + 1}. {x}" for i, x in enumerate(items)) + "\n"
+
+
+def describe(farm: dict) -> str:
+    out = []
+
+    if farm.get("location"):
+        out.append(f"Farmer location: {farm['location']}")
+    weather = []
+    if farm.get("temperature_c") is not None:
+        weather.append(f"{farm['temperature_c']} C")
+    if farm.get("humidity_percent") is not None:
+        weather.append(f"humidity {farm['humidity_percent']}%")
+    if farm.get("rain_chance_percent") is not None:
+        weather.append(f"rain chance today {farm['rain_chance_percent']}%")
+    if farm.get("wind_kmh") is not None:
+        weather.append(f"wind {farm['wind_kmh']} km/h")
+    if weather:
+        out.append("Weather now: " + ", ".join(weather))
+
+    d = farm.get("diagnosis")
+    if not isinstance(d, dict):
+        out.append(farm.get("diagnosis_status", "No plant photo has been checked yet. "
+                            "Ask the farmer about their crop and the problem."))
+        return "\n".join(out)
+
+    out.append("\nPLANT DIAGNOSIS FROM THE APP:")
+    out.append(f"Plant: {d.get('plant', '')} ({d.get('common_name', '')})")
+    out.append(f"Confidence: {d.get('confidence_percent', '?')}%")
+    if not d.get("is_real_result", True):
+        out.append("WARNING: This is only a SAMPLE result because the online check failed. "
+                   "Do not give treatment based on it. Ask the farmer to retake the photo "
+                   "and describe the symptoms instead.")
+    out.append(f"Problem found: {d.get('disease', 'none')}")
+    for key, label in (("scientific_name", "Scientific name"), ("crop", "Crop"),
+                       ("severity", "Severity"), ("causes", "Causes")):
+        if d.get(key):
+            out.append(f"{label}: {d[key]}")
+    out.append(_lines("Symptoms", d.get("symptoms")))
+    out.append(_lines("Standard treatment", d.get("standard_treatment")))
+    out.append(_lines("Organic treatment", d.get("organic_treatment")))
+    out.append(_lines("Prevention", d.get("prevention")))
+    return "\n".join(x for x in out if x)
+
+
+def parse(raw):
+    try:
+        data = json.loads(raw) if raw else {}
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+class FarmExpert(Agent):
+    def __init__(self, farm: dict):
+        super().__init__(instructions=BASE + "\n" + describe(farm))
+
+
+async def entrypoint(ctx: agents.JobContext):
     await ctx.connect()
 
-    logger.info(f"Agent connected to room: {ctx.room.name}")
+    # The token server puts the farm context in room or participant metadata.
+    farm = parse(ctx.room.metadata)
+    if not farm:
+        participant = await ctx.wait_for_participant()
+        farm = parse(participant.metadata)
+    log.info("context keys: %s", list(farm.keys()))
 
-    # Greet the farmer when they join
-    await ctx.room.local_participant.set_metadata(
-        '{"name": "KrishiMitra Agent", "role": "agriculture-expert"}'
+    session = AgentSession(
+        llm=google.beta.realtime.RealtimeModel(voice="Puck", temperature=0.6),
+    )
+    await session.start(
+        room=ctx.room,
+        agent=FarmExpert(farm),
+        room_input_options=RoomInputOptions(video_enabled=False),
     )
 
-    # Send welcome message to the room
-    await ctx.room.local_participant.publish_data(
-        "Namaste! Main KrishiMitra Agent bol raha hoon. Main aapke kisi bhi krishi sambandhi sawal ka jawab de sakta hoon.",
-        reliable=True,
-    )
-
-    # Listen for messages from participants
-    @ctx.room.on("data_received")
-    def on_data_received(data: rtc.DataPacket):
-        asyncio.create_task(_handle_message(data))
-
-    async def _handle_message(data: rtc.DataPacket):
-        try:
-            message = data.data.decode("utf-8")
-            logger.info(f"Received message: {message}")
-
-            # Simple response based on keywords
-            response = _get_response(message)
-
-            await ctx.room.local_participant.publish_data(
-                response,
-                reliable=True,
-            )
-        except Exception as e:
-            logger.error(f"Error handling message: {e}")
-
-    def _get_response(message: str) -> str:
-        msg = message.lower()
-
-        if any(word in msg for word in ["namaste", "hello", "hi", "कृषि"]):
-            return "Namaste! Main KrishiMitra Agent hoon. Main aapke kisi bhi krishi sambandhi sawal ka jawab de sakta hoon."
-        elif any(word in msg for word in ["soil", "मिट्टी", "नमी", "water", "पानी", "irrigation", "सिंचाई"]):
-            return "Mitti ki nami ke baare mein jaanne ke liye, aap sensor dashboard check karein. Main aapko bata sakta hoon ki aapki mitti suki hai ya geeli."
-        elif any(word in msg for word in ["weather", "मौसम", "temperature", "तापमान", "rain", "बारिश"]):
-            return "Mausam ki jankari ke liye, aap home screen par weather check karein."
-        elif any(word in msg for word in ["price", "कीमत", "market", "मंडी", "crop", "फसल"]):
-            return "Fasal ki keematon ke liye, aap market prices screen check karein."
-        elif any(word in msg for word in ["tips", "सलाह", "advice", "सुझाव"]):
-            return "Krishi tips ke liye, aap farming tips screen check karein. Wahan aapko bahut suvidha milegi."
-        else:
-            return "Main samajh nahi paya. Aap dobara koshish karein ya main menu se koi vikalp chunein."
-
-    logger.info("Agent is ready. Waiting for messages...")
+    d = farm.get("diagnosis")
+    if isinstance(d, dict) and d.get("is_real_result", True):
+        greeting = (
+            "Greet the farmer in one short sentence. Say you have seen the result for "
+            "their plant and name the problem. Ask if they want to hear what to do first."
+        )
+    else:
+        greeting = (
+            "Greet the farmer in one short sentence and ask which crop they need help with."
+        )
+    await session.generate_reply(instructions=greeting)
 
 
 if __name__ == "__main__":
-    run_app(
-        WorkerOptions(
-            entrypoint_fnc=entrypoint,
-        ),
-    )
+    cli.run_app(WorkerOptions(entrypoint_fnc=entrypoint, agent_name="krishimitra"))
